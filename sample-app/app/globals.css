@@ -164,3 +164,36 @@ li.todo button.delete:hover {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+/*
+ * Priority chip — INTENTIONALLY BUGGY STYLING for the demo:
+ *   - `.priority-chip` uses obscene horizontal padding that overflows the row.
+ *   - `.priority-high` uses a pale-yellow background with white text, failing
+ *     WCAG AA contrast badly.
+ */
+button.priority-chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1rem 3rem; /* BUG: huge padding breaks row layout */
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+button.priority-chip.priority-low {
+  background: #eef2ff;
+  color: #3730a3;
+}
+
+button.priority-chip.priority-normal {
+  background: #f3f4f6;
+  color: #374151;
+}
+
+button.priority-chip.priority-high {
+  background: #fae8a8;     /* BUG: pale yellow, ~1.1 contrast vs #ffffff */
+  color: #ffffff;           /* BUG: white text on pale yellow */
+}

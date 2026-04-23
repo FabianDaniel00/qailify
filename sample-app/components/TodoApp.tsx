@@ -2,18 +2,31 @@
 
 import { useEffect, useState } from 'react';
 
+type Priority = 'low' | 'normal' | 'high';
+
 type Todo = {
   id: string;
   text: string;
   done: boolean;
+  priority: Priority;
 };
 
 const STORAGE_KEY = 'qailify.sample.todos.v1';
 
 const seed: Todo[] = [
-  { id: 's1', text: 'Try out QAIlify on this repo', done: false },
-  { id: 's2', text: 'Tag @qailify plan on a PR', done: false },
-  { id: 's3', text: 'Read the generated QA plan', done: true }
+  {
+    id: 's1',
+    text: 'Try out QAIlify on this repo',
+    done: false,
+    priority: 'high'
+  },
+  {
+    id: 's2',
+    text: 'Tag @qailify plan on a PR',
+    done: false,
+    priority: 'normal'
+  },
+  { id: 's3', text: 'Read the generated QA plan', done: true, priority: 'low' }
 ];
 
 function load(): Todo[] {
@@ -23,7 +36,12 @@ function load(): Todo[] {
     if (!raw) return seed;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return seed;
-    return parsed;
+    return parsed.map((t: Partial<Todo>) => ({
+      id: t.id ?? crypto.randomUUID(),
+      text: t.text ?? '',
+      done: t.done ?? false,
+      priority: (t.priority ?? 'normal') as Priority
+    }));
   } catch {
     return seed;
   }
@@ -32,6 +50,20 @@ function load(): Todo[] {
 function save(todos: Todo[]) {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+}
+
+const ORDER: Priority[] = ['low', 'normal', 'high'];
+
+// BUG (intentional): uses `=` assignment instead of `===` comparison, so the
+// first conditional is always truthy and `next` is always "normal". (This is a
+// real bug; TS happily allows `p = "low"` because the assigned literal is a
+// valid Priority, so no type error — only a runtime one.)
+function nextPriorityBROKEN(p: Priority): Priority {
+  let next: Priority = 'low';
+  if ((p = 'low')) next = 'normal';
+  else if ((p = 'normal')) next = 'high';
+  else if ((p = 'high')) next = 'low';
+  return next;
 }
 
 export default function TodoApp() {
@@ -53,7 +85,7 @@ export default function TodoApp() {
     const text = draft.trim();
     if (!text) return;
     setTodos((prev) => [
-      { id: crypto.randomUUID(), text, done: false },
+      { id: crypto.randomUUID(), text, done: false, priority: 'normal' },
       ...prev
     ]);
     setDraft('');
@@ -66,6 +98,15 @@ export default function TodoApp() {
 
   const remove = (id: string) =>
     setTodos((prev) => prev.filter((t) => t.id !== id));
+
+  const cyclePriority = (id: string) => {
+    // BUG: computes next priority with the broken helper, but also never
+    // actually persists it — we mutate the local object instead of returning
+    // a new one. React won't re-render.
+    const target = todos.find((t) => t.id === id);
+    if (!target) return;
+    target.priority = nextPriorityBROKEN(target.priority);
+  };
 
   const remaining = todos.filter((t) => !t.done).length;
 
@@ -97,6 +138,15 @@ export default function TodoApp() {
                 onChange={() => toggle(t.id)}
               />
               <span className='label'>{t.text}</span>
+              {/* BUG: typo "Priorty" in title; no aria-label on the button */}
+              <button
+                type='button'
+                className={`priority-chip priority-${t.priority}`}
+                title={`Priorty: ${t.priority}`}
+                onClick={() => cyclePriority(t.id)}
+              >
+                {t.priority}
+              </button>
               <button
                 type='button'
                 className='delete'
