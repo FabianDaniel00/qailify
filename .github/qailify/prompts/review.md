@@ -51,6 +51,15 @@ full report **only** to the PR (and mention the absence of a Linear link in the 
 
 ### 3. Execute each step via Playwright MCP
 
+**Pre-flight**: After the first navigation, inject a JS error listener via `browser_evaluate`:
+```javascript
+window.__qaErrors = [];
+window.addEventListener('error', e => window.__qaErrors.push(e.message + (e.filename ? ' at ' + e.filename + ':' + e.lineno : '')), true);
+window.addEventListener('unhandledrejection', e => window.__qaErrors.push('Unhandled: ' + String(e.reason)), true);
+```
+After each step, run `browser_evaluate` with expression `JSON.stringify(window.__qaErrors)`
+and report any non-empty result as a warning in that step's note.
+
 For each checkbox step in the plan:
 
 1. Use `mcp__playwright` navigation / interaction tools to perform the **action**.
@@ -111,23 +120,13 @@ posting the full report body directly in the PR status comment (step 5 below) in
 of the short summary. Append this line to the body:
 `_(Linear posting failed — full report posted here instead)_`
 
-### 5. Edit the status comment with the review summary
+### 5. Save the review summary for posting
 
-A status comment is already live on the PR. Its numeric ID is in
-`$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
-with the short review summary. Do **not** post a separate new comment.
+Write the PR comment body to `/tmp/qailify-review-ref.md` using the `Write` tool.
+**Do NOT run `gh api` to patch the PR comment** — the workflow's Finalize step reads
+this file, appends the elapsed time, and posts it to the PR after the job completes.
 
-Write the summary to `/tmp/qailify-review-ref.md`, then patch using `jq` to correctly
-encode the markdown body as JSON:
-
-```bash
-jq -n --rawfile body /tmp/qailify-review-ref.md '{body: $body}' > /tmp/review-patch.json
-gh api -X PATCH \
-  "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
-  --input /tmp/review-patch.json
-```
-
-**Normal case** (Linear succeeded): short summary linking to the Linear comment:
+**Normal case** (Linear succeeded): write the short summary to the file:
 ```
 <!-- qailify:review:v1 -->
 ## 🧪 QAIlify — QA Review Complete
@@ -141,8 +140,9 @@ Full report → <linear-comment-url>
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
 
-**Fallback case** (no Linear ticket linked, or Linear posting failed): inline the
-full report body in this comment instead of the short summary.
+**Fallback case** (no Linear ticket linked, or Linear posting failed): write the
+full report body to the file instead of the short summary. Append:
+`_(Linear posting failed — full report posted here instead)_`
 
 ### Rules
 
