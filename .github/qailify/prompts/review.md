@@ -86,6 +86,10 @@ inline image URLs and data URIs up to ~10MB via the API).
 
 ### 5. Post the report to Linear
 
+When referencing Linear tickets in any GitHub or Linear comment, always format ticket IDs
+as Markdown links using the full `linear.app` URL found in step 2: e.g.
+`[ABC-123](https://linear.app/<workspace>/issue/ABC-123)`. Never write bare ticket IDs.
+
 Use `mcp__linear` tools to add a comment on the primary ticket. The comment body **must**
 contain, in this order:
 
@@ -104,12 +108,14 @@ A status comment is already live on the PR. Its numeric ID is in
 `$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
 with the short review summary. Do **not** post a separate new comment.
 
-Write the summary to `/tmp/qailify-review-ref.md`, then patch:
+Write the summary to `/tmp/qailify-review-ref.md`, then patch using `jq` to correctly
+encode the markdown body as JSON:
 
 ```bash
+jq -n --rawfile body /tmp/qailify-review-ref.md '{body: $body}' > /tmp/review-patch.json
 gh api -X PATCH \
   "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
-  -f body=@/tmp/qailify-review-ref.md
+  --input /tmp/review-patch.json
 ```
 
 The file contents:

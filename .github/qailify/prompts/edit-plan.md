@@ -56,12 +56,14 @@ and **edit that comment in place** — do not post a new one.
      --jq '.[] | select(.body | startswith("<!-- qailify:plan:v1 -->")) | .id')
    ```
 
-   Write the revised body to `/tmp/qailify-plan-updated.md`, then patch:
+   Write the revised body to `/tmp/qailify-plan-updated.md`, then patch using `jq`
+   to correctly encode the markdown body as JSON:
 
    ```bash
+   jq -n --rawfile body /tmp/qailify-plan-updated.md '{body: $body}' > /tmp/plan-updated-patch.json
    gh api -X PATCH \
      "repos/$GITHUB_REPOSITORY/issues/comments/$plan_comment_id" \
-     -f body=@/tmp/qailify-plan-updated.md
+     --input /tmp/plan-updated-patch.json
    ```
 
    Keep `<!-- qailify:plan:v1 -->` as the very first line (no leading whitespace)

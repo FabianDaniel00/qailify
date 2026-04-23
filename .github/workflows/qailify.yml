@@ -455,18 +455,33 @@ jobs:
           print(f"Posted status comment {comment_id}")
           PY
 
+      - uses: actions/cache@v4
+        id: npm-cache
+        with:
+          path: sample-app/node_modules
+          key: npm-${{ runner.os }}-${{ hashFiles('sample-app/package-lock.json') }}
+
+      - uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('.github/workflows/qailify.yml') }}
+
       # NOTE: Boots the bundled sample-app. For real projects replace with your
       # own start command or a wait-on against a preview-deployment URL.
       - name: Install & start sample-app
         working-directory: sample-app
+        env:
+          NPM_CACHE_HIT: ${{ steps.npm-cache.outputs.cache-hit }}
         run: |
-          npm ci
+          if [ "$NPM_CACHE_HIT" != "true" ]; then npm ci; fi
           npm run build
           nohup npm run start -- -p 3000 >/tmp/sample-app.log 2>&1 &
           echo $! > /tmp/sample-app.pid
           npx --yes wait-on http://localhost:3000 --timeout 60000
 
       - name: Install Playwright browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --yes playwright@latest install --with-deps chromium
 
       - name: Run Claude Code (review)
