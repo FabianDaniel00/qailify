@@ -18,16 +18,30 @@ the PR (secondary).
 
 ### 1. Load the plan
 
-```
-gh api "repos/$GITHUB_REPOSITORY/issues/$QAILIFY_PR_NUMBER/comments" \
-  --jq '.[] | select(.body | startswith("<!-- qailify:plan:v1 -->")) | .body' \
-  | tail -1
+Use `--paginate` and `contains()` (not `startswith`) so the search is robust against
+any leading whitespace or formatting differences:
+
+```bash
+plan_body=$(gh api "repos/$GITHUB_REPOSITORY/issues/$QAILIFY_PR_NUMBER/comments" \
+  --paginate \
+  --jq '[.[] | select(.body | contains("<!-- qailify:plan:v1 -->"))] | last | .body // empty')
 ```
 
-If no plan exists, reply on the PR:
+If `plan_body` is empty, try the `gh pr view` fallback:
 
-> @<commenter> — no QA plan found. Run `@qailify plan` first.
-> …and stop.
+```bash
+plan_body=$(gh pr view "$QAILIFY_PR_NUMBER" \
+  --json comments \
+  --jq '[.comments[] | select(.body | contains("<!-- qailify:plan:v1 -->"))] | last | .body // empty')
+```
+
+If both return empty, edit `$QAILIFY_STATUS_COMMENT_ID` and stop:
+
+```
+## 🧪 QAIlify — Review Blocked
+
+@<commenter> — no QA plan found. Run `@qailify plan` first.
+```
 
 ### 2. Identify the linked Linear ticket
 
@@ -99,7 +113,7 @@ The file contents:
 
 ```
 <!-- qailify:review:v1 -->
-<img src="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg" width="28" alt="QAIlify" /> **QAIlify** — QA Review Complete
+## 🧪 QAIlify — QA Review Complete
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
