@@ -38,6 +38,9 @@ step-by-step. It must:
   **selector or visible text** to look for. Be specific enough that Playwright can act on it
   without further interpretation.
 - Group into sections (e.g., `## 1. Happy path`, `## 2. Edge cases`, `## 3. Visual / a11y`).
+- When citing a Linear ticket, always render it as a Markdown link using the URL you found
+  in step 2: e.g. `[ABC-123](https://linear.app/<workspace>/issue/ABC-123)`. Never write
+  bare ticket IDs.
 - **Keep the total plan to at most 6 steps across all sections.** Prioritize the highest-risk checks; skip low-risk ones. Each step must be a single concise sentence. Fewer steps means the review runs faster and stays within API rate limits.
 
 ## Output — edit the status comment with the plan
@@ -46,12 +49,27 @@ A status comment is already live on the PR (posted before you started). Its nume
 ID is in `$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
 with the finished plan. Do **not** post a separate new comment.
 
-Write the plan body to `/tmp/qailify-plan.md`, then patch the comment:
+Write the plan body to `/tmp/qailify-plan.md`, then patch the comment using `jq` to
+correctly encode the markdown body as JSON (the `-f body=@file` shorthand is unreliable
+for multi-line content):
 
 ```bash
+jq -n --rawfile body /tmp/qailify-plan.md '{body: $body}' > /tmp/plan-patch.json
 gh api -X PATCH \
   "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
-  -f body=@/tmp/qailify-plan.md
+  --input /tmp/plan-patch.json
+```
+
+Then delete any **other** `<!-- qailify:plan:v1 -->` comments that exist from previous
+plan runs (keep only the one you just wrote):
+
+```bash
+gh api "repos/$GITHUB_REPOSITORY/issues/$QAILIFY_PR_NUMBER/comments" --paginate \
+  --jq '.[] | select(.body | contains("<!-- qailify:plan:v1 -->")) | .id' \
+  | while read id; do
+      [ "$id" = "$QAILIFY_STATUS_COMMENT_ID" ] && continue
+      gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id" || true
+    done
 ```
 
 The file **must** start with exactly this structure (fill in the blanks):
@@ -60,7 +78,7 @@ The file **must** start with exactly this structure (fill in the blanks):
 <!-- qailify:plan:v1 -->
 ## 🧪 QAIlify — QA Review Plan
 
-_PR #<num> · linked ticket(s): <IDs or "none"> · <date>_
+_PR #<num> · linked ticket(s): [ABC-123](https://linear.app/…/ABC-123) or "none" · <date>_
 
 ---
 
