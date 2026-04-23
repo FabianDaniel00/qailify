@@ -56,53 +56,62 @@ For each checkbox step in the plan:
 1. Use `mcp__playwright` navigation / interaction tools to perform the **action**.
 2. Verify the **expected result** — prefer accessibility-tree snapshots over brittle
    pixel matching. Use `browser_snapshot` / `browser_evaluate` as needed.
-3. Capture a screenshot (`browser_take_screenshot`) when:
-   - The step **fails** (always).
-   - The step surfaces something visually unusual even if it technically passes
-     (misalignment, overlap, contrast issues, truncation, off-screen elements, typos
-     visible in UI, inconsistent spacing). Flag these as **⚠️ warnings** in the report.
-4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note.
-5. **After finishing all checkboxes in a numbered section**, call the `Bash` tool with command `sleep 30` before starting the next section. This paces API calls to stay within free-tier rate limits (10k input tokens/min). Do not skip the sleep.
+3. When a step **fails** or surfaces a **visual anomaly** (layout, overlap, truncation,
+   typo, etc.), capture a screenshot as evidence:
+   - Use `browser_evaluate` to get the current URL: `window.location.href`
+   - Save a screenshot via Bash using the Playwright CLI. This avoids putting image data
+     inline in the API context (which causes a fatal 400 error):
+     ```bash
+     mkdir -p /tmp/qailify-screenshots
+     STEP_URL="<url from browser_evaluate>"
+     npx --yes playwright@latest screenshot --browser chromium \
+       --wait-for-timeout 2000 \
+       "$STEP_URL" "/tmp/qailify-screenshots/step-N.png" 2>/dev/null \
+       && echo "screenshot saved" || echo "screenshot skipped"
+     ```
+   - Note the filename (e.g. `step-1.png`) in your report — the workflow uploads them
+     as artifacts. **Do not call `browser_take_screenshot`** — it returns image bytes
+     inline and crashes the review with API error 400.
+4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note. For fails
+   and warnings, include both the relevant `browser_snapshot` excerpt and the screenshot
+   filename if one was captured.
+5. **After finishing all checkboxes in a numbered section**, call the `Bash` tool with
+   command `sleep 30` before starting the next section. This paces API calls to stay
+   within free-tier rate limits (10k input tokens/min). Do not skip the sleep.
 
-> **Snapshot discipline:** prefer `browser_snapshot` only when you need to verify layout or find a selector. For verifying text content, use `browser_evaluate` with a targeted selector — this produces far fewer tokens and keeps the conversation context small.
+> **Verification discipline:** for text/value checks use `browser_evaluate` with a
+> targeted selector (fewer tokens). Use `browser_snapshot` when you need to inspect
+> structure or locate an element. Never call `browser_take_screenshot`.
 
-Save screenshots to `/tmp/qailify-screenshots/step-<n>.png` — you'll upload them next.
-
-### 4. Upload screenshots
-
-Upload failed/warning screenshots as GitHub PR assets so Linear can reference them:
-
-```
-for f in /tmp/qailify-screenshots/*.png; do
-  # Use gh CLI to create a PR comment with the image, then delete that comment
-  # and reuse the CDN URL — OR use the GraphQL uploadFile mutation.
-  # Simplest: attach each screenshot to a scratch gist:
-  gh gist create "$f" --public=false
-done
-```
-
-Pragmatic fallback: paste screenshots directly into the Linear comment (Linear accepts
-inline image URLs and data URIs up to ~10MB via the API).
-
-### 5. Post the report to Linear
+### 4. Post the report to Linear
 
 When referencing Linear tickets in any GitHub or Linear comment, always format ticket IDs
 as Markdown links using the full `linear.app` URL found in step 2: e.g.
 `[ABC-123](https://linear.app/<workspace>/issue/ABC-123)`. Never write bare ticket IDs.
 
-Use `mcp__linear` tools to add a comment on the primary ticket. The comment body **must**
-contain, in this order:
+Attempt to post to Linear using `mcp__linear`. The comment body **must** contain,
+in this order:
 
 1. A header linking back to the PR: `## 🧪 QA Review — PR #<num> (<branch>)`
 2. The **full plan** (copy the original plan body verbatim, minus the HTML marker).
 3. A **Results** section — a checklist matching the plan, but with each item marked:
    - ✅ Pass — brief note
-   - ❌ Fail — what went wrong + screenshot link
-   - ⚠️ Warning — what looks off + screenshot link
+   - ❌ Fail — what went wrong + snapshot excerpt + `📸 step-N.png` if screenshot captured
+   - ⚠️ Warning — what looks off + snapshot excerpt + `📸 step-N.png` if screenshot captured
 4. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
-5. A closing line referencing the PR URL and the triggering commenter.
+5. If any screenshots were saved, append:
+   ```
+   📸 **Screenshots** (fail/warn steps): [workflow artifacts](<run_url>) → Artifacts → `qailify-screenshots`
+   ```
+   Construct `<run_url>` as `https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`.
+6. A closing line referencing the PR URL and the triggering commenter.
 
-### 6. Edit the status comment with the review summary
+**If `mcp__linear` throws an error or is unavailable**, do not stop — fall back to
+posting the full report body directly in the PR status comment (step 5 below) instead
+of the short summary. Append this line to the body:
+`_(Linear posting failed — full report posted here instead)_`
+
+### 5. Edit the status comment with the review summary
 
 A status comment is already live on the PR. Its numeric ID is in
 `$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
@@ -118,22 +127,22 @@ gh api -X PATCH \
   --input /tmp/review-patch.json
 ```
 
-The file contents:
-
+**Normal case** (Linear succeeded): short summary linking to the Linear comment:
 ```
 <!-- qailify:review:v1 -->
 ## 🧪 QAIlify — QA Review Complete
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
-Full report + screenshots → <linear-comment-url>
+Full report → <linear-comment-url>
+
+📸 Screenshots (if any) → [workflow artifacts](<run_url>) → `qailify-screenshots`
 
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
 
-If no Linear ticket was linked, inline the full report directly in this comment
-instead of the short summary, and append:
-`_(no Linear ticket linked — full report posted here)_`
+**Fallback case** (no Linear ticket linked, or Linear posting failed): inline the
+full report body in this comment instead of the short summary.
 
 ### Rules
 
@@ -143,8 +152,10 @@ instead of the short summary, and append:
   to delete/modify persistent user data and the target URL is not `localhost`, mark those
   steps as `skipped` with a note.
 - **No commits, no PR code edits** — this job is read-only against the repository.
-- **Screenshots of anomalies are load-bearing** — a failing step without a screenshot is
-  a bug report without evidence. Always attach one for fail/warn.
+- **Evidence is load-bearing** — a failing step needs both a `browser_snapshot` excerpt
+  and a screenshot (`step-N.png` via the Playwright CLI Bash command). Never call
+  `browser_take_screenshot` — it embeds image bytes inline in the API conversation and
+  terminates the entire review with error 400.
 
 Think carefully step-by-step as you execute. Use extended thinking between interactions
 to decide what the next action should verify.
