@@ -45,10 +45,6 @@ A status comment is already live on the PR (posted before you started). Its nume
 ID is in `$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
 with the finished plan. Do **not** post a separate new comment.
 
-The logo SVG lives at
-`https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg`
-(use this exact expression; the env var expands at runtime).
-
 Write the plan body to `/tmp/qailify-plan.md`, then patch the comment:
 
 ```bash
@@ -57,11 +53,11 @@ gh api -X PATCH \
   -f body=@/tmp/qailify-plan.md
 ```
 
-The file **must** start with exactly this header (fill in the blanks):
+The file **must** start with exactly this structure (fill in the blanks):
 
 ```
 <!-- qailify:plan:v1 -->
-<img src="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg" width="28" alt="QAIlify" /> **QAIlify** — QA Review Plan
+## 🧪 QAIlify — QA Review Plan
 
 _PR #<num> · linked ticket(s): <IDs or "none"> · <date>_
 
@@ -89,10 +85,8 @@ _PR #<num> · linked ticket(s): <IDs or "none"> · <date>_
 
 Concrete requirements:
 
-- Line 1 **must** be `<!-- qailify:plan:v1 -->` — this marker is how `edit_plan` and
-  `review` locate the plan later.
-- Line 2 **must** be the `<img …>` logo line exactly as shown (the SVG URL resolves
-  to the logo in the repo).
+- Line 1 **must** be `<!-- qailify:plan:v1 -->` (no leading whitespace) — this is the
+  marker `edit_plan` and `review` use to locate the plan.
 - Resolve the PR author's login via `gh pr view --json author` and `@`-mention them on
   the last line.
 - Do **not** post a second comment. Do **not** push commits or open reviews.

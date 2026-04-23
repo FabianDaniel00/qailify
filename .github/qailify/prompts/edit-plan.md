@@ -32,14 +32,20 @@ and **edit that comment in place** — do not post a new one.
    - Re-check the Linear ticket via `mcp__linear` for new comments on the ticket.
 
 3. **Apply `$QAILIFY_EDIT_INSTRUCTIONS`** to the existing plan body. Rules:
-   - Preserve the `<!-- qailify:plan:v1 -->` marker as the first line.
+   - Preserve the `<!-- qailify:plan:v1 -->` marker as the very first line (no leading
+     whitespace before it).
    - Preserve the overall structure (Pre-flight / numbered sections / Acceptance).
    - Keep steps that weren't touched by the instructions.
    - Update, add, or remove steps as the instructions direct.
+   - After any additions or removals, **renumber all steps** sequentially so they run
+     1.1, 1.2, 1.3 … with no gaps. Do not leave numbering holes like 1.1, 1.3.
+   - Apply changes silently — do **not** add `> _edit note:_` annotations, change
+     history lines, or any other meta-commentary about what was modified. The plan
+     should read as if it was always written that way.
    - Replace the final `@<author>` mention line with a new footer:
      ```
      ---
-     @<commenter login> — plan updated per your request. Re-run `@qailify edit_plan …` to tweak, or `@qailify review` when ready.
+     @<commenter login> — plan updated. Re-run `@qailify edit_plan …` to tweak, or `@qailify review` when ready.
      ```
      The `<commenter login>` is `$QAILIFY_COMMENTER`.
 
@@ -58,23 +64,24 @@ and **edit that comment in place** — do not post a new one.
      -f body=@/tmp/qailify-plan-updated.md
    ```
 
-   Keep the `<!-- qailify:plan:v1 -->` marker as the very first line and the
-   `<img …>` logo line as the second line (as in the original plan).
+   Keep `<!-- qailify:plan:v1 -->` as the very first line (no leading whitespace)
+   and `## 🧪 QAIlify — QA Review Plan` as the second line, exactly as in the original.
 
-5. **Edit the status comment** (`$QAILIFY_STATUS_COMMENT_ID`) to acknowledge completion:
+5. **Edit the status comment** (`$QAILIFY_STATUS_COMMENT_ID`) to acknowledge completion.
+   Include a direct link to the plan comment so the reader can jump straight to it.
 
    ```bash
+   plan_url="https://github.com/$GITHUB_REPOSITORY/pull/$QAILIFY_PR_NUMBER#issuecomment-$plan_comment_id"
+
    gh api -X PATCH \
      "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
      -f body="<!-- qailify:status:done:v1 -->
-   <img src=\"https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg\" width=\"22\" alt=\"QAIlify\" /> **QAIlify** — plan updated ✅
+   ## 🧪 QAIlify — plan updated ✅
 
-   @$QAILIFY_COMMENTER — I've revised the plan above per your instructions. Run \`@qailify review\` when ready."
+   @$QAILIFY_COMMENTER — I've revised the [QA plan]($plan_url) per your instructions. Run \`@qailify review\` when ready."
    ```
 
-   The commenter's `@`-mention in the status comment is the notification that
-   triggers a GitHub inbox alert — no additional comment needed.
+   The `@`-mention triggers a GitHub inbox notification — no additional comment needed.
 
 Think carefully about whether the instructions conflict with the existing plan; if they do,
-prefer the new instructions and note any removed checks in a short `> _edit note:_` line
-at the top of the affected section.
+prefer the new instructions and apply them cleanly without any editorial annotations.
