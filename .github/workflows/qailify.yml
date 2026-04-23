@@ -109,12 +109,31 @@ jobs:
           print(f"Posted status comment {comment_id}")
           PY
 
+      - name: Generate MCP config
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: |
+          python3 -c "
+          import os, json
+          config = {
+            'mcpServers': {
+              'linear': {
+                'command': 'npx',
+                'args': ['-y', 'mcp-server-linear'],
+                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
+              }
+            }
+          }
+          with open('/tmp/mcp-config.json', 'w') as f:
+            json.dump(config, f, indent=2)
+          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
+          "
+
       - name: Run Claude Code (plan)
         id: claude
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
           QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
@@ -127,7 +146,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 18
-            --mcp-config .github/qailify/mcp-config.json
+            --mcp-config /tmp/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
       - name: Finalize
@@ -277,12 +296,31 @@ jobs:
           print(f"Posted status comment {comment_id}")
           PY
 
+      - name: Generate MCP config
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: |
+          python3 -c "
+          import os, json
+          config = {
+            'mcpServers': {
+              'linear': {
+                'command': 'npx',
+                'args': ['-y', 'mcp-server-linear'],
+                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
+              }
+            }
+          }
+          with open('/tmp/mcp-config.json', 'w') as f:
+            json.dump(config, f, indent=2)
+          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
+          "
+
       - name: Run Claude Code (edit_plan)
         id: claude
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
           QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_EDIT_INSTRUCTIONS: ${{ needs.dispatch.outputs.args }}
@@ -296,7 +334,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 12
-            --mcp-config .github/qailify/mcp-config.json
+            --mcp-config /tmp/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
       - name: Finalize
@@ -484,12 +522,35 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx --yes playwright@latest install --with-deps chromium
 
+      - name: Generate MCP config
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+        run: |
+          python3 -c "
+          import os, json
+          config = {
+            'mcpServers': {
+              'playwright': {
+                'command': 'npx',
+                'args': ['-y', '@playwright/mcp@latest', '--headless', '--isolated']
+              },
+              'linear': {
+                'command': 'npx',
+                'args': ['-y', 'mcp-server-linear'],
+                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
+              }
+            }
+          }
+          with open('/tmp/mcp-config.json', 'w') as f:
+            json.dump(config, f, indent=2)
+          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
+          "
+
       - name: Run Claude Code (review)
         id: claude
         continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
           QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_TARGET_URL:        http://localhost:3000
@@ -503,7 +564,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 100
-            --mcp-config .github/qailify/mcp-config.json
+            --mcp-config /tmp/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__linear,mcp__github"
 
       - name: Finalize
