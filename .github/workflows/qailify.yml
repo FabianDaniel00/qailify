@@ -67,8 +67,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Generates a QAIlify app token when QAILIFY_APP_ID + QAILIFY_APP_PRIVATE_KEY
-      # secrets are configured. Falls back to the default github.token otherwise.
       - name: Generate QAIlify app token
         id: app-token
         if: env.HAS_APP_CREDS == 'true'
@@ -85,16 +83,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
+          import os, time, subprocess
+          commenter  = os.environ["COMMENTER"]
+          pr_number  = os.environ["PR_NUMBER"]
+          repo       = os.environ["GITHUB_REPOSITORY"]
+          run_id     = os.environ["GITHUB_RUN_ID"]
+          run_url    = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_time = int(time.time())
           body = (
             "<!-- qailify:status:v1 -->\n"
             "## ⏳ QAIlify is working on your plan…\n\n"
             "Analyzing the PR diff, description, and linked Linear ticket. "
             "I'll update this comment with the QA plan shortly.\n\n"
-            f"> _Triggered by @{commenter}_"
+            f"[View running workflow]({run_url}) · _Triggered by @{commenter}_"
           )
           result = subprocess.run(
             ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
@@ -104,10 +105,13 @@ jobs:
           comment_id = result.stdout.strip()
           with open(os.environ["GITHUB_ENV"], "a") as f:
             f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+            f.write(f"QAILIFY_START_TIME={start_time}\n")
           print(f"Posted status comment {comment_id}")
           PY
 
       - name: Run Claude Code (plan)
+        id: claude
+        continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
           LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
@@ -126,37 +130,82 @@ jobs:
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
-      - name: Post error comment
-        if: failure()
+      - name: Finalize
+        if: always()
         env:
-          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
-          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
-          COMMAND:   plan
+          GH_TOKEN:      ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER:     ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER:     ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:       plan
+          OUTCOME:       ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT: ${{ steps.claude.outputs.output }}
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
-          run_id    = os.environ["GITHUB_RUN_ID"]
-          command   = os.environ["COMMAND"]
-          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
-          body = (
-            "<!-- qailify:error:v1 -->\n"
-            f"## ❌ QAIlify — error in `{command}`\n\n"
-            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
-            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-            "or a Linear MCP authentication failure._"
-          )
-          if status_id:
-            subprocess.run(["gh", "api", "-X", "PATCH",
-              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
+          import os, sys, time, subprocess, json, tempfile
+
+          outcome     = os.environ.get("OUTCOME", "failure")
+          status_id   = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          commenter   = os.environ["COMMENTER"]
+          pr_number   = os.environ["PR_NUMBER"]
+          repo        = os.environ["GITHUB_REPOSITORY"]
+          run_id      = os.environ["GITHUB_RUN_ID"]
+          command     = os.environ["COMMAND"]
+          run_url     = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_raw   = os.environ.get("QAILIFY_START_TIME", "")
+          elapsed_str = ""
+          if start_raw:
+              elapsed = int(time.time()) - int(start_raw)
+              elapsed_str = f"{elapsed//60}m {elapsed%60}s" if elapsed >= 60 else f"{elapsed}s"
+
+          def patch_comment(cid, body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+
+          def post_comment(body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+
+          if outcome == "success":
+              try:
+                  if status_id and elapsed_str:
+                      r = subprocess.run(
+                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
+                           "--jq", ".body"],
+                          capture_output=True, text=True, check=True
+                      )
+                      new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
+                      patch_comment(status_id, new_body)
+                      print(f"Stamped elapsed time: {elapsed_str}")
+              except Exception as e:
+                  print(f"Warning: could not stamp elapsed time: {e}", file=sys.stderr)
           else:
-            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
-              "-X", "POST", "-f", f"body={body}"], check=True)
+              claude_out = os.environ.get("CLAUDE_OUTPUT", "").strip()
+              parts = [
+                  "<!-- qailify:error:v1 -->\n",
+                  f"## ❌ QAIlify — error in `{command}`\n\n",
+                  f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
+              ]
+              if claude_out:
+                  truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
+                  parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
+              parts.append(
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+                  "Linear MCP authentication failure, or Claude hitting the turn limit — "
+                  "if the latter, just run the command again._"
+              )
+              body = "".join(parts)
+              if status_id:
+                  patch_comment(status_id, body)
+              else:
+                  post_comment(body)
+              sys.exit(1)
           PY
 
   # ---------------------------------------------------------------------------
@@ -193,15 +242,18 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
+          import os, time, subprocess
+          commenter  = os.environ["COMMENTER"]
+          pr_number  = os.environ["PR_NUMBER"]
+          repo       = os.environ["GITHUB_REPOSITORY"]
+          run_id     = os.environ["GITHUB_RUN_ID"]
+          run_url    = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_time = int(time.time())
           body = (
             "<!-- qailify:status:v1 -->\n"
             "## ⏳ QAIlify is updating the plan…\n\n"
             "Applying your edit instructions — I'll update the plan comment above when done.\n\n"
-            f"> _Triggered by @{commenter}_"
+            f"[View running workflow]({run_url}) · _Triggered by @{commenter}_"
           )
           result = subprocess.run(
             ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
@@ -211,10 +263,13 @@ jobs:
           comment_id = result.stdout.strip()
           with open(os.environ["GITHUB_ENV"], "a") as f:
             f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+            f.write(f"QAILIFY_START_TIME={start_time}\n")
           print(f"Posted status comment {comment_id}")
           PY
 
       - name: Run Claude Code (edit_plan)
+        id: claude
+        continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
           LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
@@ -234,37 +289,82 @@ jobs:
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
-      - name: Post error comment
-        if: failure()
+      - name: Finalize
+        if: always()
         env:
-          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
-          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
-          COMMAND:   edit_plan
+          GH_TOKEN:      ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER:     ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER:     ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:       edit_plan
+          OUTCOME:       ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT: ${{ steps.claude.outputs.output }}
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
-          run_id    = os.environ["GITHUB_RUN_ID"]
-          command   = os.environ["COMMAND"]
-          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
-          body = (
-            "<!-- qailify:error:v1 -->\n"
-            f"## ❌ QAIlify — error in `{command}`\n\n"
-            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
-            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-            "or a Linear MCP authentication failure._"
-          )
-          if status_id:
-            subprocess.run(["gh", "api", "-X", "PATCH",
-              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
+          import os, sys, time, subprocess, json, tempfile
+
+          outcome     = os.environ.get("OUTCOME", "failure")
+          status_id   = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          commenter   = os.environ["COMMENTER"]
+          pr_number   = os.environ["PR_NUMBER"]
+          repo        = os.environ["GITHUB_REPOSITORY"]
+          run_id      = os.environ["GITHUB_RUN_ID"]
+          command     = os.environ["COMMAND"]
+          run_url     = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_raw   = os.environ.get("QAILIFY_START_TIME", "")
+          elapsed_str = ""
+          if start_raw:
+              elapsed = int(time.time()) - int(start_raw)
+              elapsed_str = f"{elapsed//60}m {elapsed%60}s" if elapsed >= 60 else f"{elapsed}s"
+
+          def patch_comment(cid, body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+
+          def post_comment(body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+
+          if outcome == "success":
+              try:
+                  if status_id and elapsed_str:
+                      r = subprocess.run(
+                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
+                           "--jq", ".body"],
+                          capture_output=True, text=True, check=True
+                      )
+                      new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
+                      patch_comment(status_id, new_body)
+                      print(f"Stamped elapsed time: {elapsed_str}")
+              except Exception as e:
+                  print(f"Warning: could not stamp elapsed time: {e}", file=sys.stderr)
           else:
-            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
-              "-X", "POST", "-f", f"body={body}"], check=True)
+              claude_out = os.environ.get("CLAUDE_OUTPUT", "").strip()
+              parts = [
+                  "<!-- qailify:error:v1 -->\n",
+                  f"## ❌ QAIlify — error in `{command}`\n\n",
+                  f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
+              ]
+              if claude_out:
+                  truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
+                  parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
+              parts.append(
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+                  "Linear MCP authentication failure, or Claude hitting the turn limit — "
+                  "if the latter, just run the command again._"
+              )
+              body = "".join(parts)
+              if status_id:
+                  patch_comment(status_id, body)
+              else:
+                  post_comment(body)
+              sys.exit(1)
           PY
 
   # ---------------------------------------------------------------------------
@@ -309,16 +409,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
+          import os, time, subprocess
+          commenter  = os.environ["COMMENTER"]
+          pr_number  = os.environ["PR_NUMBER"]
+          repo       = os.environ["GITHUB_REPOSITORY"]
+          run_id     = os.environ["GITHUB_RUN_ID"]
+          run_url    = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_time = int(time.time())
           body = (
             "<!-- qailify:status:v1 -->\n"
             "## ⏳ QAIlify is running the QA review…\n\n"
             "Booting the app, spinning up Playwright, and working through the plan. "
             "I'll update this comment with the full report when done.\n\n"
-            f"> _Triggered by @{commenter}_"
+            f"[View running workflow]({run_url}) · _Triggered by @{commenter}_"
           )
           result = subprocess.run(
             ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
@@ -328,6 +431,7 @@ jobs:
           comment_id = result.stdout.strip()
           with open(os.environ["GITHUB_ENV"], "a") as f:
             f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+            f.write(f"QAILIFY_START_TIME={start_time}\n")
           print(f"Posted status comment {comment_id}")
           PY
 
@@ -346,6 +450,8 @@ jobs:
         run: npx --yes playwright@latest install --with-deps chromium
 
       - name: Run Claude Code (review)
+        id: claude
+        continue-on-error: true
         uses: anthropics/claude-code-action@v1
         env:
           LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
@@ -361,9 +467,88 @@ jobs:
             @.github/qailify/prompts/review.md
           claude_args: |
             --model claude-sonnet-4-6
-            --max-turns 60
+            --max-turns 100
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__linear,mcp__github"
+
+      - name: Finalize
+        if: always()
+        env:
+          GH_TOKEN:      ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER:     ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER:     ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:       review
+          OUTCOME:       ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT: ${{ steps.claude.outputs.output }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, sys, time, subprocess, json, tempfile
+
+          outcome     = os.environ.get("OUTCOME", "failure")
+          status_id   = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          commenter   = os.environ["COMMENTER"]
+          pr_number   = os.environ["PR_NUMBER"]
+          repo        = os.environ["GITHUB_REPOSITORY"]
+          run_id      = os.environ["GITHUB_RUN_ID"]
+          command     = os.environ["COMMAND"]
+          run_url     = f"https://github.com/{repo}/actions/runs/{run_id}"
+          start_raw   = os.environ.get("QAILIFY_START_TIME", "")
+          elapsed_str = ""
+          if start_raw:
+              elapsed = int(time.time()) - int(start_raw)
+              elapsed_str = f"{elapsed//60}m {elapsed%60}s" if elapsed >= 60 else f"{elapsed}s"
+
+          def patch_comment(cid, body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+
+          def post_comment(body):
+              with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                  json.dump({"body": body}, f)
+                  tmp = f.name
+              subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+
+          if outcome == "success":
+              try:
+                  if status_id and elapsed_str:
+                      r = subprocess.run(
+                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
+                           "--jq", ".body"],
+                          capture_output=True, text=True, check=True
+                      )
+                      new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
+                      patch_comment(status_id, new_body)
+                      print(f"Stamped elapsed time: {elapsed_str}")
+              except Exception as e:
+                  print(f"Warning: could not stamp elapsed time: {e}", file=sys.stderr)
+          else:
+              claude_out = os.environ.get("CLAUDE_OUTPUT", "").strip()
+              parts = [
+                  "<!-- qailify:error:v1 -->\n",
+                  f"## ❌ QAIlify — error in `{command}`\n\n",
+                  f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
+              ]
+              if claude_out:
+                  truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
+                  parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
+              parts.append(
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+                  "Linear MCP authentication failure, the sample app failing to start "
+                  "(check the `sample-app log` section in the job output), "
+                  "or Claude hitting the turn limit — if the latter, run `@qailify review` again._"
+              )
+              body = "".join(parts)
+              if status_id:
+                  patch_comment(status_id, body)
+              else:
+                  post_comment(body)
+              sys.exit(1)
+          PY
 
       - name: Stop sample-app
         if: always()
@@ -371,37 +556,3 @@ jobs:
           if [ -f /tmp/sample-app.pid ]; then kill "$(cat /tmp/sample-app.pid)" || true; fi
           echo "--- sample-app log (last 200 lines) ---"
           tail -n 200 /tmp/sample-app.log || true
-
-      - name: Post error comment
-        if: failure()
-        env:
-          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
-          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
-          COMMAND:   review
-        run: |
-          set -euo pipefail
-          python3 <<'PY'
-          import os, subprocess
-          commenter = os.environ["COMMENTER"]
-          pr_number = os.environ["PR_NUMBER"]
-          repo      = os.environ["GITHUB_REPOSITORY"]
-          run_id    = os.environ["GITHUB_RUN_ID"]
-          command   = os.environ["COMMAND"]
-          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
-          body = (
-            "<!-- qailify:error:v1 -->\n"
-            f"## ❌ QAIlify — error in `{command}`\n\n"
-            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
-            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-            "Linear MCP authentication failure, or the sample app failing to start "
-            "(check the `sample-app log` section in the job output)._"
-          )
-          if status_id:
-            subprocess.run(["gh", "api", "-X", "PATCH",
-              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
-          else:
-            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
-              "-X", "POST", "-f", f"body={body}"], check=True)
-          PY
