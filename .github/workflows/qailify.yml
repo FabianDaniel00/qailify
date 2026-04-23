@@ -127,6 +127,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 25
+            --budget-tokens 2048
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
@@ -162,15 +163,23 @@ jobs:
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api", "-X", "PATCH",
-                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           def post_comment(body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api",
-                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
               try:
@@ -192,6 +201,8 @@ jobs:
                   f"## ❌ QAIlify — error in `{command}`\n\n",
                   f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
               ]
+              if elapsed_str:
+                  parts.append(f"_Failed after {elapsed_str}_\n")
               if claude_out:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
@@ -286,6 +297,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 15
+            --budget-tokens 1024
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
@@ -321,15 +333,23 @@ jobs:
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api", "-X", "PATCH",
-                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           def post_comment(body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api",
-                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
               try:
@@ -351,6 +371,8 @@ jobs:
                   f"## ❌ QAIlify — error in `{command}`\n\n",
                   f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
               ]
+              if elapsed_str:
+                  parts.append(f"_Failed after {elapsed_str}_\n")
               if claude_out:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
@@ -468,6 +490,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 100
+            --budget-tokens 1024
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__linear,mcp__github"
 
@@ -503,15 +526,23 @@ jobs:
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api", "-X", "PATCH",
-                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api", "-X", "PATCH",
+                  f"repos/{repo}/issues/comments/{cid}", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           def post_comment(body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
                   json.dump({"body": body}, f)
                   tmp = f.name
-              subprocess.run(["gh", "api",
-                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp], check=True)
+              r = subprocess.run(["gh", "api",
+                  f"repos/{repo}/issues/{pr_number}/comments", "--input", tmp],
+                  capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr or r.stdout, file=sys.stderr)
+                  raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
               try:
@@ -533,6 +564,8 @@ jobs:
                   f"## ❌ QAIlify — error in `{command}`\n\n",
                   f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n",
               ]
+              if elapsed_str:
+                  parts.append(f"_Failed after {elapsed_str}_\n")
               if claude_out:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
