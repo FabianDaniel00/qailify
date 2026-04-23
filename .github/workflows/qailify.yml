@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   dispatch:
-    # Only respond on PR comments that start with @qailify
     if: |
       (github.event.issue.pull_request != null || github.event_name == 'pull_request_review_comment')
       && startsWith(github.event.comment.body, '@qailify')
@@ -37,8 +36,7 @@ jobs:
           m = re.match(r"\s*@qailify\s+(plan|edit_plan|review)\b\s*(.*)",
                        body, re.DOTALL | re.IGNORECASE)
           if m:
-              cmd  = m.group(1).lower()
-              args = m.group(2).strip()
+              cmd, args = m.group(1).lower(), m.group(2).strip()
           else:
               cmd, args = "none", ""
           out = os.environ["GITHUB_OUTPUT"]
@@ -51,6 +49,9 @@ jobs:
               f.write("QAILIFY_EOF\n")
           PY
 
+  # ---------------------------------------------------------------------------
+  # plan
+  # ---------------------------------------------------------------------------
   plan:
     needs: dispatch
     if: needs.dispatch.outputs.command == 'plan'
@@ -61,17 +62,61 @@ jobs:
       issues: write
       id-token: write
       actions: read
+    env:
+      HAS_APP_CREDS: ${{ secrets.QAILIFY_APP_ID != '' }}
     steps:
       - uses: actions/checkout@v4
+
+      # Generates a QAIlify app token when QAILIFY_APP_ID + QAILIFY_APP_PRIVATE_KEY
+      # secrets are configured. Falls back to the default github.token otherwise.
+      - name: Generate QAIlify app token
+        id: app-token
+        if: env.HAS_APP_CREDS == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.QAILIFY_APP_ID }}
+          private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
+
+      - name: Post "working on it" comment
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          body = (
+            "<!-- qailify:status:v1 -->\n"
+            "## ⏳ QAIlify is working on your plan…\n\n"
+            "Analyzing the PR diff, description, and linked Linear ticket. "
+            "I'll update this comment with the QA plan shortly.\n\n"
+            f"> _Triggered by @{commenter}_"
+          )
+          result = subprocess.run(
+            ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+             "-X", "POST", "-f", f"body={body}", "--jq", ".id"],
+            capture_output=True, text=True, check=True
+          )
+          comment_id = result.stdout.strip()
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+          print(f"Posted status comment {comment_id}")
+          PY
 
       - name: Run Claude Code (plan)
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          QAILIFY_PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          QAILIFY_COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
+          QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
+          QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
+          QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token:      ${{ steps.app-token.outputs.token || github.token }}
           trigger_phrase: "@qailify"
           prompt: |
             @.github/qailify/prompts/plan.md
@@ -81,6 +126,42 @@ jobs:
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
+      - name: Post error comment
+        if: failure()
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:   plan
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          run_id    = os.environ["GITHUB_RUN_ID"]
+          command   = os.environ["COMMAND"]
+          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
+          body = (
+            "<!-- qailify:error:v1 -->\n"
+            f"## ❌ QAIlify — error in `{command}`\n\n"
+            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
+            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+            "or a Linear MCP authentication failure._"
+          )
+          if status_id:
+            subprocess.run(["gh", "api", "-X", "PATCH",
+              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
+          else:
+            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+              "-X", "POST", "-f", f"body={body}"], check=True)
+          PY
+
+  # ---------------------------------------------------------------------------
+  # edit_plan
+  # ---------------------------------------------------------------------------
   edit_plan:
     needs: dispatch
     if: needs.dispatch.outputs.command == 'edit_plan'
@@ -91,18 +172,59 @@ jobs:
       issues: write
       id-token: write
       actions: read
+    env:
+      HAS_APP_CREDS: ${{ secrets.QAILIFY_APP_ID != '' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Generate QAIlify app token
+        id: app-token
+        if: env.HAS_APP_CREDS == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.QAILIFY_APP_ID }}
+          private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
+
+      - name: Post "working on it" comment
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          body = (
+            "<!-- qailify:status:v1 -->\n"
+            "## ⏳ QAIlify is updating the plan…\n\n"
+            "Applying your edit instructions — I'll update the plan comment above when done.\n\n"
+            f"> _Triggered by @{commenter}_"
+          )
+          result = subprocess.run(
+            ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+             "-X", "POST", "-f", f"body={body}", "--jq", ".id"],
+            capture_output=True, text=True, check=True
+          )
+          comment_id = result.stdout.strip()
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+          print(f"Posted status comment {comment_id}")
+          PY
 
       - name: Run Claude Code (edit_plan)
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          QAILIFY_PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          QAILIFY_COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
+          QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
+          QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_EDIT_INSTRUCTIONS: ${{ needs.dispatch.outputs.args }}
+          QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token:      ${{ steps.app-token.outputs.token || github.token }}
           trigger_phrase: "@qailify"
           prompt: |
             @.github/qailify/prompts/edit-plan.md
@@ -112,6 +234,42 @@ jobs:
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
+      - name: Post error comment
+        if: failure()
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:   edit_plan
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          run_id    = os.environ["GITHUB_RUN_ID"]
+          command   = os.environ["COMMAND"]
+          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
+          body = (
+            "<!-- qailify:error:v1 -->\n"
+            f"## ❌ QAIlify — error in `{command}`\n\n"
+            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
+            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+            "or a Linear MCP authentication failure._"
+          )
+          if status_id:
+            subprocess.run(["gh", "api", "-X", "PATCH",
+              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
+          else:
+            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+              "-X", "POST", "-f", f"body={body}"], check=True)
+          PY
+
+  # ---------------------------------------------------------------------------
+  # review
+  # ---------------------------------------------------------------------------
   review:
     needs: dispatch
     if: needs.dispatch.outputs.command == 'review'
@@ -122,6 +280,8 @@ jobs:
       issues: write
       id-token: write
       actions: read
+    env:
+      HAS_APP_CREDS: ${{ secrets.QAILIFY_APP_ID != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,10 +293,46 @@ jobs:
           cache: "npm"
           cache-dependency-path: sample-app/package-lock.json
 
-      # NOTE: This block starts the bundled `sample-app` so the demo PRs have
-      # something to review. For real projects, replace this step with either
-      # (a) the command that boots your own app, or (b) a wait-on that hits a
-      # preview-deployment URL surfaced via `deployment_status`.
+      - name: Generate QAIlify app token
+        id: app-token
+        if: env.HAS_APP_CREDS == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.QAILIFY_APP_ID }}
+          private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
+
+      - name: Post "working on it" comment
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          body = (
+            "<!-- qailify:status:v1 -->\n"
+            "## ⏳ QAIlify is running the QA review…\n\n"
+            "Booting the app, spinning up Playwright, and working through the plan. "
+            "I'll update this comment with the full report when done.\n\n"
+            f"> _Triggered by @{commenter}_"
+          )
+          result = subprocess.run(
+            ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+             "-X", "POST", "-f", f"body={body}", "--jq", ".id"],
+            capture_output=True, text=True, check=True
+          )
+          comment_id = result.stdout.strip()
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
+          print(f"Posted status comment {comment_id}")
+          PY
+
+      # NOTE: Boots the bundled sample-app. For real projects replace with your
+      # own start command or a wait-on against a preview-deployment URL.
       - name: Install & start sample-app
         working-directory: sample-app
         run: |
@@ -152,12 +348,14 @@ jobs:
       - name: Run Claude Code (review)
         uses: anthropics/claude-code-action@v1
         env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          QAILIFY_PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
-          QAILIFY_COMMENTER: ${{ needs.dispatch.outputs.commenter }}
-          QAILIFY_TARGET_URL: http://localhost:3000
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
+          QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
+          QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
+          QAILIFY_TARGET_URL:        http://localhost:3000
+          QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token:      ${{ steps.app-token.outputs.token || github.token }}
           trigger_phrase: "@qailify"
           prompt: |
             @.github/qailify/prompts/review.md
@@ -173,3 +371,37 @@ jobs:
           if [ -f /tmp/sample-app.pid ]; then kill "$(cat /tmp/sample-app.pid)" || true; fi
           echo "--- sample-app log (last 200 lines) ---"
           tail -n 200 /tmp/sample-app.log || true
+
+      - name: Post error comment
+        if: failure()
+        env:
+          GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER: ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:   review
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os, subprocess
+          commenter = os.environ["COMMENTER"]
+          pr_number = os.environ["PR_NUMBER"]
+          repo      = os.environ["GITHUB_REPOSITORY"]
+          run_id    = os.environ["GITHUB_RUN_ID"]
+          command   = os.environ["COMMAND"]
+          status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          run_url   = f"https://github.com/{repo}/actions/runs/{run_id}"
+          body = (
+            "<!-- qailify:error:v1 -->\n"
+            f"## ❌ QAIlify — error in `{command}`\n\n"
+            f"Something went wrong. @{commenter}, see the [workflow logs]({run_url}).\n\n"
+            "> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
+            "Linear MCP authentication failure, or the sample app failing to start "
+            "(check the `sample-app log` section in the job output)._"
+          )
+          if status_id:
+            subprocess.run(["gh", "api", "-X", "PATCH",
+              f"repos/{repo}/issues/comments/{status_id}", "-f", f"body={body}"], check=True)
+          else:
+            subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+              "-X", "POST", "-f", f"body={body}"], check=True)
+          PY

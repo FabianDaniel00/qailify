@@ -24,13 +24,140 @@ This creates and pushes two branches:
 
 ## Open the PRs
 
-For each branch, open a PR into `main`. If you want the Linear side of the demo:
+For each branch, open a PR into `main`. The PR description and linked Linear
+ticket are the bot's primary source of context — use the templates below
+(or your own text, just keep them realistic). **Don't list the bugs in the
+buggy PR's description** — part of the point is watching the bot find them.
 
-1. Create a Linear issue: "_Add clear-completed button_" (for the clean PR) and
-   "_Add todo priorities_" (for the buggy PR).
-2. Paste the Linear issue URL somewhere in each PR description, **or** name the
-   branch `ABC-123-add-clear-completed` so Linear's GitHub integration
-   auto-comments the issue link.
+If you want the Linear side of the demo, create the issue first, then
+either paste its URL in the PR description **or** name the branch
+`ABC-123-...` so Linear's GitHub integration auto-comments the issue link.
+If you don't use Linear, the bot will still run and will inline the
+review report on the PR itself.
+
+---
+
+### Templates — `demo/clean-feature` (the "all green" demo)
+
+**Linear ticket**
+
+- Title: `Clear completed todos in one click`
+- Description:
+
+  ```markdown
+  Users accumulate a lot of done items in their list and want to tidy up in one
+  click instead of deleting them one-by-one.
+
+  ### Acceptance criteria
+
+  - A "Clear completed" button appears below the todo list when at least one
+    todo is marked done.
+  - The button is hidden when there are no completed todos.
+  - The button label shows the count that would be cleared, e.g.
+    `Clear completed (3)`.
+  - Clicking it removes only completed items; active items are untouched.
+  - Keyboard-accessible; no a11y regressions on the existing list.
+  - No visual regressions on the base layout.
+  ```
+
+**PR**
+
+- Title: `feat: add 'Clear completed' button`
+- Description:
+
+  ````markdown
+  ## Summary
+
+  Adds a "Clear completed" button below the todo list, per ABC-123.
+
+  ## Linked ticket
+
+  ABC-123 — https://linear.app/<your-workspace>/issue/ABC-123
+
+  ## Changes
+
+  - `sample-app/components/TodoApp.tsx` — new `clearCompleted` handler and
+    conditional button (only rendered when `completedCount > 0`).
+  - `sample-app/app/globals.css` — styling for `.clear-completed`, consistent
+    with the existing muted-button look.
+
+  ## Test plan
+
+  - [x] Walked through add → check → clear cycle locally.
+  - [x] Confirmed the button hides again once the list has no completed items.
+  - [x] Tabbed through with the keyboard; focus order unchanged on the rest.
+
+  Ready for QA — run `@qailify plan`, then `@qailify review`.
+  ````
+
+---
+
+### Templates — `demo/buggy-feature` (the "watch it find things" demo)
+
+**Linear ticket**
+
+- Title: `Add priority levels to todos`
+- Description:
+
+  ```markdown
+  Users can't tell at a glance which todos are urgent and which can wait. We
+  want a lightweight way to tag each todo with a priority and change it
+  inline.
+
+  ### Acceptance criteria
+
+  - Each todo displays its priority as a visible chip: **low / normal / high**.
+  - New todos default to `normal`.
+  - Clicking the chip cycles through the priorities
+    (`low → normal → high → low`).
+  - The priority persists across reloads alongside the rest of the todo state.
+  - **High** priority is visually distinguishable at a glance from the other
+    two states.
+  - Chip text must meet **WCAG AA** contrast in every priority state.
+  - Chip must stay inside the todo row on narrow viewports (e.g. 375px);
+    no horizontal overflow or clipped text.
+  - Chip must be keyboard-operable and expose an accessible name that states
+    both the todo and the current priority (so a screen reader can announce it).
+  ```
+
+  > Copy those acceptance criteria verbatim — they're what the plan will be
+  > built against, and every planted bug maps to one of them.
+
+**PR**
+
+- Title: `feat: add todo priorities`
+- Description:
+
+  ````markdown
+  ## Summary
+
+  Adds a priority chip to each todo, per ABC-124. Clicking the chip cycles
+  through low / normal / high.
+
+  ## Linked ticket
+
+  ABC-124 — https://linear.app/<your-workspace>/issue/ABC-124
+
+  ## Changes
+
+  - `sample-app/components/TodoApp.tsx` — adds the `Priority` type,
+    `cyclePriority` handler, and the chip UI.
+  - `sample-app/app/globals.css` — styles for `.priority-chip` and the three
+    priority states.
+
+  ## Test plan
+
+  - [x] Chip renders for each seed todo.
+  - [x] Looks fine on my laptop.
+
+  Ready for QA.
+  ````
+
+  > Note: the thin "looks fine on my laptop" test plan is intentional — it's a
+  > realistic PR from someone who skipped the cross-viewport and a11y checks.
+  > That's exactly where QAIlify should earn its keep.
+
+---
 
 ## Clean PR — the "all green" walkthrough
 

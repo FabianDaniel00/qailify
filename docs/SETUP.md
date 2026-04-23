@@ -1,23 +1,64 @@
 # Setup
 
-You need three things wired up before `@qailify` can do anything:
+You need four things wired up before `@qailify` can do anything:
 
-1. The **Claude GitHub App** installed on the repo (so the action can post comments as
-   an app-authored identity, not just via `GITHUB_TOKEN`).
+1. The **QAIlify GitHub App** created and installed (so comments show as "QAIlify",
+   not "claude bot").
 2. Two **repo secrets**: `ANTHROPIC_API_KEY` and `LINEAR_API_KEY`.
 3. A **Linear ↔ GitHub integration** so the ticket gets auto-linked on the PR.
+4. The **logo** committed to `assets/qailify-logo.svg` (already in this repo) so the
+   inline `<img>` in comments resolves.
 
-## 1. Install the Claude GitHub App
+## 1. Create the QAIlify GitHub App
 
-Run `/install-github-app` from a Claude Code terminal in the repo, or install it
-manually from <https://github.com/apps/claude>. Grant it **read & write** access to
-Issues and Pull requests on this repo.
+The commenter identity shown on PR/issue comments is tied to whichever GitHub App
+is installed and whose token the workflow uses. By default, `claude-code-action`
+uses the **Claude** app and comments show as _claude (Bot)_. To show **QAIlify**
+instead, create your own GitHub App.
 
-The app is what lets the action authenticate to GitHub when it posts/edits PR
-comments. Without it the action will fall back to `GITHUB_TOKEN`, which works for
-most things but can run into rate / permission edge cases on fork PRs.
+### 1a. Create the App
 
-Ref: <https://code.claude.com/docs/en/github-actions>
+1. Go to **GitHub → Settings → Developer settings → GitHub Apps → New GitHub App**.
+2. Set:
+   - **App name**: `QAIlify` (must be unique across GitHub)
+   - **Homepage URL**: your repo URL
+   - **Webhook**: uncheck _Active_ (not needed)
+   - **Permissions**:
+     - Repository: _Issues_ → Read & write
+     - Repository: _Pull requests_ → Read & write
+     - Repository: _Contents_ → Read-only
+     - Repository: _Actions_ → Read-only
+3. Upload `assets/qailify-logo.svg` as the App's **logo** (square image, GitHub
+   accepts SVG).
+4. Click **Create GitHub App**.
+5. Note the **App ID** shown on the app settings page.
+6. Scroll to **Private keys** → **Generate a private key**. Save the `.pem` file.
+
+### 1b. Install the App on your repo
+
+On the App settings page → **Install App** → select your repo.
+
+### 1c. Add the App secrets
+
+In **Settings → Secrets and variables → Actions**, add:
+
+| Secret                    | Value                                                      |
+| ------------------------- | ---------------------------------------------------------- |
+| `QAILIFY_APP_ID`          | The numeric App ID from step 5                             |
+| `QAILIFY_APP_PRIVATE_KEY` | Full contents of the `.pem` file (multi-line secret is OK) |
+
+That's it. The workflow already contains a `Generate QAIlify app token` step in
+every job that automatically activates when these two secrets are present. When they
+are, every comment — the instant "working on it" message, the plan, the review
+summary, and any error message — will be posted under the **QAIlify** identity with
+the logo you uploaded as the App's avatar.
+
+### Fallback (no custom App)
+
+If you skip this step, the workflow still works fine. The instant status comment and
+the error comment are posted using `GITHUB_TOKEN` (shows as _github-actions Bot_),
+and the Claude action comments appear as _claude Bot_. The QAIlify branding inside
+the comment body is still present in all cases.
 
 ## 2. Secrets
 
