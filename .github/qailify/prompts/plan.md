@@ -12,7 +12,7 @@ PR number is in the env var `QAILIFY_PR_NUMBER`. The user who triggered this is 
 
 1. **PR metadata** — run:
    - `gh pr view "$QAILIFY_PR_NUMBER" --json title,body,author,headRefName,baseRefName,url,labels`
-   - `gh pr diff "$QAILIFY_PR_NUMBER"` — read the diff; identify which files/features changed.
+   - `gh pr diff "$QAILIFY_PR_NUMBER" | head -300` — read the diff (first 300 lines); identify which files/features changed.
    - `gh pr view "$QAILIFY_PR_NUMBER" --json comments,reviews` — read prior discussion. Look for:
      - Concerns reviewers have already raised.
      - Acceptance criteria mentioned in comments.
@@ -38,6 +38,7 @@ step-by-step. It must:
   **selector or visible text** to look for. Be specific enough that Playwright can act on it
   without further interpretation.
 - Group into sections (e.g., `## 1. Happy path`, `## 2. Edge cases`, `## 3. Visual / a11y`).
+- **Keep the total plan to at most 6 steps across all sections.** Prioritize the highest-risk checks; skip low-risk ones. Each step must be a single concise sentence. Fewer steps means the review runs faster and stays within API rate limits.
 
 ## Output — edit the status comment with the plan
 

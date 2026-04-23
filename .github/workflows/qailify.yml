@@ -126,8 +126,7 @@ jobs:
             @.github/qailify/prompts/plan.md
           claude_args: |
             --model claude-sonnet-4-6
-            --max-turns 25
-            --budget-tokens 2048
+            --max-turns 18
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
@@ -296,8 +295,7 @@ jobs:
             @.github/qailify/prompts/edit-plan.md
           claude_args: |
             --model claude-sonnet-4-6
-            --max-turns 15
-            --budget-tokens 1024
+            --max-turns 12
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
 
@@ -490,7 +488,6 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 100
-            --budget-tokens 1024
             --mcp-config .github/qailify/mcp-config.json
             --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__linear,mcp__github"
 
