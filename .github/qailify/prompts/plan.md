@@ -39,15 +39,33 @@ step-by-step. It must:
   without further interpretation.
 - Group into sections (e.g., `## 1. Happy path`, `## 2. Edge cases`, `## 3. Visual / a11y`).
 
-## Output — post it as a PR comment
+## Output — edit the status comment with the plan
 
-Post **one** comment on PR `$QAILIFY_PR_NUMBER` with exactly this structure:
+A status comment is already live on the PR (posted before you started). Its numeric
+ID is in `$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
+with the finished plan. Do **not** post a separate new comment.
+
+The logo SVG lives at
+`https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg`
+(use this exact expression; the env var expands at runtime).
+
+Write the plan body to `/tmp/qailify-plan.md`, then patch the comment:
+
+```bash
+gh api -X PATCH \
+  "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
+  -f body=@/tmp/qailify-plan.md
+```
+
+The file **must** start with exactly this header (fill in the blanks):
 
 ```
 <!-- qailify:plan:v1 -->
-## 🧪 QAIlify — QA Review Plan
+<img src="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg" width="28" alt="QAIlify" /> **QAIlify** — QA Review Plan
 
-_Generated from PR #<num>, linked Linear ticket(s): <IDs or "none">._
+_PR #<num> · linked ticket(s): <IDs or "none"> · <date>_
+
+---
 
 ### Pre-flight
 - App URL under test: <URL or "(resolved at review time)">
@@ -71,11 +89,12 @@ _Generated from PR #<num>, linked Linear ticket(s): <IDs or "none">._
 
 Concrete requirements:
 
-- The literal first line **must** be `<!-- qailify:plan:v1 -->` — this is how future
-  `edit_plan` / `review` invocations locate the plan.
+- Line 1 **must** be `<!-- qailify:plan:v1 -->` — this marker is how `edit_plan` and
+  `review` locate the plan later.
+- Line 2 **must** be the `<img …>` logo line exactly as shown (the SVG URL resolves
+  to the logo in the repo).
 - Resolve the PR author's login via `gh pr view --json author` and `@`-mention them on
   the last line.
-- Post with: `gh pr comment "$QAILIFY_PR_NUMBER" --body-file <file>`
-- Do **not** post multiple comments. Do **not** also push commits or open reviews.
+- Do **not** post a second comment. Do **not** push commits or open reviews.
 
 Think carefully before writing — the plan is the contract the reviewer will execute against.

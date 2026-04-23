@@ -81,24 +81,36 @@ contain, in this order:
 4. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
 5. A closing line referencing the PR URL and the triggering commenter.
 
-### 6. Post the reference comment on the PR
+### 6. Edit the status comment with the review summary
 
-Use `gh pr comment "$QAILIFY_PR_NUMBER" --body-file <file>` with a short body:
+A status comment is already live on the PR. Its numeric ID is in
+`$QAILIFY_STATUS_COMMENT_ID`. **Edit that comment** — replacing its body —
+with the short review summary. Do **not** post a separate new comment.
+
+Write the summary to `/tmp/qailify-review-ref.md`, then patch:
+
+```bash
+gh api -X PATCH \
+  "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
+  -f body=@/tmp/qailify-review-ref.md
+```
+
+The file contents:
 
 ```
 <!-- qailify:review:v1 -->
-## 🧪 QAIlify — QA Review Complete
+<img src="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg" width="28" alt="QAIlify" /> **QAIlify** — QA Review Complete
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
-Full report + screenshots posted on Linear: <linear-comment-url>
+Full report + screenshots → <linear-comment-url>
 
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
 
-If no Linear ticket was linked, inline the full report in this PR comment instead of the
-short summary, and add `_(no Linear ticket linked — posted results here instead.)_` to
-the top.
+If no Linear ticket was linked, inline the full report directly in this comment
+instead of the short summary, and append:
+`_(no Linear ticket linked — full report posted here)_`
 
 ### Rules
 

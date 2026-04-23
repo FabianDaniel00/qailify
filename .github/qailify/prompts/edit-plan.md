@@ -43,20 +43,37 @@ and **edit that comment in place** — do not post a new one.
      ```
      The `<commenter login>` is `$QAILIFY_COMMENTER`.
 
-4. **Edit the comment in place.** Use the GitHub REST API via `gh api`:
+4. **Edit the plan comment in place.** Get the numeric ID:
 
-   ```
-   gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/<comment_numeric_id>" -f body=@<file>
-   ```
-
-   Note: `gh pr view` returns a node ID for comments; you need the **numeric** ID. Get it via:
-
-   ```
-   gh api "repos/$GITHUB_REPOSITORY/issues/$QAILIFY_PR_NUMBER/comments" --jq '.[] | select(.body | startswith("<!-- qailify:plan:v1 -->")) | .id'
+   ```bash
+   plan_comment_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$QAILIFY_PR_NUMBER/comments" \
+     --jq '.[] | select(.body | startswith("<!-- qailify:plan:v1 -->")) | .id')
    ```
 
-5. Do **not** post a separate notification comment — editing the plan comment is the
-   notification (the `@`-mention in the new footer alerts the commenter).
+   Write the revised body to `/tmp/qailify-plan-updated.md`, then patch:
+
+   ```bash
+   gh api -X PATCH \
+     "repos/$GITHUB_REPOSITORY/issues/comments/$plan_comment_id" \
+     -f body=@/tmp/qailify-plan-updated.md
+   ```
+
+   Keep the `<!-- qailify:plan:v1 -->` marker as the very first line and the
+   `<img …>` logo line as the second line (as in the original plan).
+
+5. **Edit the status comment** (`$QAILIFY_STATUS_COMMENT_ID`) to acknowledge completion:
+
+   ```bash
+   gh api -X PATCH \
+     "repos/$GITHUB_REPOSITORY/issues/comments/$QAILIFY_STATUS_COMMENT_ID" \
+     -f body="<!-- qailify:status:done:v1 -->
+   <img src=\"https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/assets/qailify-logo.svg\" width=\"22\" alt=\"QAIlify\" /> **QAIlify** — plan updated ✅
+
+   @$QAILIFY_COMMENTER — I've revised the plan above per your instructions. Run \`@qailify review\` when ready."
+   ```
+
+   The commenter's `@`-mention in the status comment is the notification that
+   triggers a GitHub inbox alert — no additional comment needed.
 
 Think carefully about whether the instructions conflict with the existing plan; if they do,
 prefer the new instructions and note any removed checks in a short `> _edit note:_` line
