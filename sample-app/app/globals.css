@@ -164,3 +164,19 @@ li.todo button.delete:hover {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+button.clear-completed {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.625rem;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+button.clear-completed:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+}

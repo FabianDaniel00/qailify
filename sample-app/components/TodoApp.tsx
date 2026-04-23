@@ -67,7 +67,10 @@ export default function TodoApp() {
   const remove = (id: string) =>
     setTodos((prev) => prev.filter((t) => t.id !== id));
 
+  const clearCompleted = () => setTodos((prev) => prev.filter((t) => !t.done));
+
   const remaining = todos.filter((t) => !t.done).length;
+  const completedCount = todos.length - remaining;
 
   return (
     <>
@@ -114,6 +117,15 @@ export default function TodoApp() {
         <span>
           {remaining} {remaining === 1 ? 'item' : 'items'} remaining
         </span>
+        {completedCount > 0 && (
+          <button
+            type='button'
+            className='clear-completed'
+            onClick={clearCompleted}
+          >
+            Clear completed ({completedCount})
+          </button>
+        )}
       </div>
     </>
   );
