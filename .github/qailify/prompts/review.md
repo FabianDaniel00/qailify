@@ -62,6 +62,9 @@ For each checkbox step in the plan:
      (misalignment, overlap, contrast issues, truncation, off-screen elements, typos
      visible in UI, inconsistent spacing). Flag these as **⚠️ warnings** in the report.
 4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note.
+5. **After finishing all checkboxes in a numbered section**, call the `Bash` tool with command `sleep 30` before starting the next section. This paces API calls to stay within free-tier rate limits (10k input tokens/min). Do not skip the sleep.
+
+> **Snapshot discipline:** prefer `browser_snapshot` only when you need to verify layout or find a selector. For verifying text content, use `browser_evaluate` with a targeted selector — this produces far fewer tokens and keeps the conversation context small.
 
 Save screenshots to `/tmp/qailify-screenshots/step-<n>.png` — you'll upload them next.
 
