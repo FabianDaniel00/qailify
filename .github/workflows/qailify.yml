@@ -467,7 +467,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, time, subprocess
+          import os, time, subprocess, json, tempfile
           commenter  = os.environ["COMMENTER"]
           pr_number  = os.environ["PR_NUMBER"]
           repo       = os.environ["GITHUB_REPOSITORY"]
@@ -475,22 +475,42 @@ jobs:
           run_url    = f"https://github.com/{repo}/actions/runs/{run_id}"
           start_time = int(time.time())
           body = (
-            "<!-- qailify:status:v1 -->\n"
+            "<!-- qailify:review:v1 -->\n"
             "## ⏳ QAIlify is running the QA review…\n\n"
             "Booting the app, spinning up Playwright, and working through the plan. "
             "I'll update this comment with the full report when done.\n\n"
             f"[View running workflow]({run_url}) · _Triggered by @{commenter}_"
           )
-          result = subprocess.run(
+          # Reuse existing review comment if one exists (avoids stacking on re-runs)
+          r = subprocess.run(
             ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
-             "-X", "POST", "-f", f"body={body}", "--jq", ".id"],
+             "--paginate", "--jq",
+             '[.[] | select(.body | contains("<!-- qailify:review:v1 -->"))] | last | .id // empty'],
             capture_output=True, text=True, check=True
           )
-          comment_id = result.stdout.strip()
+          existing_id = r.stdout.strip()
+          with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+            json.dump({"body": body}, f)
+            tmp = f.name
+          if existing_id:
+            subprocess.run(
+              ["gh", "api", "-X", "PATCH",
+               f"repos/{repo}/issues/comments/{existing_id}", "--input", tmp],
+              check=True
+            )
+            comment_id = existing_id
+            print(f"Reusing existing review comment {comment_id}")
+          else:
+            r = subprocess.run(
+              ["gh", "api", f"repos/{repo}/issues/{pr_number}/comments",
+               "--input", tmp, "--jq", ".id"],
+              capture_output=True, text=True, check=True
+            )
+            comment_id = r.stdout.strip()
+            print(f"Posted new review comment {comment_id}")
           with open(os.environ["GITHUB_ENV"], "a") as f:
             f.write(f"QAILIFY_STATUS_COMMENT_ID={comment_id}\n")
             f.write(f"QAILIFY_START_TIME={start_time}\n")
-          print(f"Posted status comment {comment_id}")
           PY
 
       - uses: actions/cache@v4
@@ -618,18 +638,30 @@ jobs:
                   raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
-              try:
-                  if status_id and elapsed_str:
-                      r = subprocess.run(
-                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
-                           "--jq", ".body"],
-                          capture_output=True, text=True, check=True
-                      )
-                      new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
-                      patch_comment(status_id, new_body)
-                      print(f"Stamped elapsed time: {elapsed_str}")
-              except Exception as e:
-                  print(f"Warning: could not stamp elapsed time: {e}", file=sys.stderr)
+              report_file = "/tmp/qailify-review-ref.md"
+              if os.path.exists(report_file):
+                  with open(report_file, 'r') as f:
+                      body = f.read().strip()
+                  if elapsed_str:
+                      body += f"\n\n---\n_Generated in {elapsed_str}_"
+                  if status_id:
+                      patch_comment(status_id, body)
+                  else:
+                      post_comment(body)
+                  print(f"Posted review result ({elapsed_str})")
+              else:
+                  try:
+                      if status_id and elapsed_str:
+                          r = subprocess.run(
+                              ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
+                               "--jq", ".body"],
+                              capture_output=True, text=True, check=True
+                          )
+                          new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
+                          patch_comment(status_id, new_body)
+                          print(f"Stamped elapsed time on existing comment: {elapsed_str}")
+                  except Exception as e:
+                      print(f"Warning: could not update comment: {e}", file=sys.stderr)
           else:
               claude_out = os.environ.get("CLAUDE_OUTPUT", "").strip()
               parts = [
