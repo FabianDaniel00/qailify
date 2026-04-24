@@ -11,7 +11,7 @@ the PR (secondary).
 - `QAILIFY_COMMENTER` — the GitHub login who triggered this review.
 - `QAILIFY_TARGET_URL` — the base URL of the app under test (e.g. `http://localhost:3000`).
 - `mcp__playwright` tools for browser automation (navigate, click, type, snapshot, screenshot).
-- `mcp__linear` tools for reading + commenting on Linear issues.
+- `LINEAR_API_KEY` — env var for the Linear GraphQL API (`https://api.linear.app/graphql`); call via Bash to fetch issues and post comments.
 - `gh` CLI for GitHub operations.
 
 ## Steps
@@ -46,8 +46,29 @@ If both return empty, edit `$QAILIFY_STATUS_COMMENT_ID` and stop:
 ### 2. Identify the linked Linear ticket
 
 Search the plan body and all PR comments for `linear.app/<ws>/issue/<ID>` URLs. Pick the
-first one as the primary ticket. If none exist, you will still run the review but post the
-full report **only** to the PR (and mention the absence of a Linear link in the report).
+first one as the primary ticket. If found, extract the identifier (e.g. `FAB-5`) and fetch
+the issue UUID via Bash — you will need it to post the comment in step 4:
+
+```bash
+python3 <<'PY'
+import os, json, subprocess
+api_key = os.environ.get("LINEAR_API_KEY", "")
+identifier = "FAB-5"  # replace with identifier parsed from the URL
+query = {"query": '{ issues(filter: {identifier: {eq: "' + identifier + '"}}) { nodes { id title description url } } }'}
+r = subprocess.run(["curl", "-sf", "-X", "POST", "https://api.linear.app/graphql",
+    "-H", f"Authorization: {api_key}", "-H", "Content-Type: application/json",
+    "--data", json.dumps(query)], capture_output=True, text=True)
+data = json.loads(r.stdout)
+nodes = data.get("data", {}).get("issues", {}).get("nodes", [])
+if nodes:
+    print("issue_uuid:", nodes[0]["id"])
+    print("issue_url:", nodes[0]["url"])
+    print("title:", nodes[0]["title"])
+PY
+```
+
+If no Linear ticket exists, run the review but post the full report **only** to the PR
+(and mention the absence of a Linear link in the report).
 
 ### 3. Execute each step via Playwright MCP
 
@@ -98,11 +119,11 @@ When referencing Linear tickets in any GitHub or Linear comment, always format t
 as Markdown links using the full `linear.app` URL found in step 2: e.g.
 `[ABC-123](https://linear.app/<workspace>/issue/ABC-123)`. Never write bare ticket IDs.
 
-Attempt to post to Linear using `mcp__linear`. The comment body **must** contain,
+Post to Linear using the Linear GraphQL API via Bash. The comment body **must** contain,
 in this order:
 
 1. A header linking back to the PR: `## 🧪 QA Review — PR #<num> (<branch>)`
-2. The **full plan** (copy the original plan body verbatim, minus the HTML marker).
+2. The **full plan** (copy the original plan body verbatim, minus the HTML marker, with every `- [ ]` replaced by `- [x]` to mark all steps as reviewed).
 3. A **Results** section — a checklist matching the plan, but with each item marked:
    - ✅ Pass — brief note
    - ❌ Fail — what went wrong + snapshot excerpt + `📸 step-N.png` if screenshot captured
@@ -115,7 +136,28 @@ in this order:
    Construct `<run_url>` as `https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`.
 6. A closing line referencing the PR URL and the triggering commenter.
 
-**If `mcp__linear` throws an error or is unavailable**, do not stop — fall back to
+Post the comment using the `issue_uuid` from step 2:
+
+```bash
+python3 <<'PY'
+import os, json, subprocess
+api_key = os.environ.get("LINEAR_API_KEY", "")
+issue_uuid = "..."   # UUID from step 2
+comment_body = """..."""  # the full report markdown above
+
+mutation = {"query": f"mutation {{ commentCreate(input: {{issueId: \"{issue_uuid}\", body: {json.dumps(comment_body)}}}) {{ success comment {{ id url }} }} }}"}
+r = subprocess.run(["curl", "-sf", "-X", "POST", "https://api.linear.app/graphql",
+    "-H", f"Authorization: {api_key}", "-H", "Content-Type: application/json",
+    "--data", json.dumps(mutation)], capture_output=True, text=True)
+result = json.loads(r.stdout)
+if result.get("data", {}).get("commentCreate", {}).get("success"):
+    print("comment_url:", result["data"]["commentCreate"]["comment"]["url"])
+else:
+    raise Exception(str(result))
+PY
+```
+
+**If the API call fails** (empty `LINEAR_API_KEY`, network error, unexpected response), do not stop — fall back to
 posting the full report body directly in the PR status comment (step 5 below) instead
 of the short summary. Append this line to the body:
 `_(Linear posting failed — full report posted here instead)_`

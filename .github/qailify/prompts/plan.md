@@ -20,7 +20,19 @@ PR number is in the env var `QAILIFY_PR_NUMBER`. The user who triggered this is 
 2. **Linked Linear ticket(s)** — Linear's GitHub integration posts auto-comments containing
    ticket URLs like `https://linear.app/<workspace>/issue/ABC-123`. Scan the PR body and all
    comments for these URLs. For each ticket ID found:
-   - Use `mcp__linear` tools to fetch the issue title, description, state, and comments.
+   - Use Bash to fetch the issue via the Linear GraphQL API (the `LINEAR_API_KEY` env var holds the key):
+     ```bash
+     python3 -c "
+     import os, json, subprocess
+     identifier = '<ID>'  # e.g. FAB-5
+     q = {'query': '{ issues(filter: {identifier: {eq: \"' + identifier + '\"}}) { nodes { id title description url comments { nodes { body } } } } }'}
+     r = subprocess.run(['curl', '-sf', '-X', 'POST', 'https://api.linear.app/graphql',
+         '-H', 'Authorization: ' + os.environ.get('LINEAR_API_KEY',''),
+         '-H', 'Content-Type: application/json', '--data', json.dumps(q)],
+         capture_output=True, text=True)
+     print(r.stdout)
+     "
+     ```
    - Treat the Linear description as the _spec_; treat its comments as clarifications.
 3. **Sample app context** (only if the repo contains `sample-app/`) — skim `sample-app/app/`
    and `sample-app/components/` to understand what the user will see in the browser.
