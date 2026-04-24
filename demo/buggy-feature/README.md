@@ -11,7 +11,8 @@ Intentional defects planted:
 1. **Typo** — the cycle button's title/text says `"Priorty"` instead of `"Priority"`.
 2. **Broken interaction** — `cyclePriority` uses `=` instead of `===` when picking the
    next level, so clicking the chip mutates local vars but doesn't update state. The UI
-   never changes on click.
+   never changes on click. Also logs `console.error` on every click — the bot's console
+   hook catches it.
 3. **Visual overflow** — the priority chip has `padding: 1rem 3rem`, pushing the row
    well beyond the card width on anything narrower than ~800px.
 4. **Low contrast** — the `high` priority chip renders white text on a pale yellow
