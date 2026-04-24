@@ -125,15 +125,17 @@ posts to Linear after the job completes.
 **If a Linear ticket was found (step 2)**, write the full report. The body must contain,
 in this order:
 
-1. A header linking back to the PR: `## 🧪 QA Review — PR #<num> (<branch>)`
-2. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line).
-3. A **Results** section — a checklist with each item marked `- [x]` (all reviewed):
-   - `- [x] **Step N.N** — ✅ Pass — brief note. 📸 step-N.png`
-   - `- [x] **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png`
-   - `- [x] **Step N.N** — ⚠️ Warning — what looks off + snapshot excerpt. 📸 step-N.png`
-   Include all Acceptance items too, each marked `- [x]`.
-4. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
-5. A closing line referencing the PR URL and `@<commenter>`.
+1. The marker `<!-- qailify:review:v1 -->` as the very first line (the Finalize step uses
+   this to find the comment and update it on re-runs instead of creating a duplicate).
+2. A header linking back to the PR: `## 🧪 QA Review — [PR #<num>](<pr_url>) (<branch>)`
+3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line).
+4. A **Results** section — a plain bulleted list (no checkboxes), one item per step:
+   - `- **Step N.N** — ✅ Pass — brief note. 📸 step-N.png`
+   - `- **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png`
+   - `- **Step N.N** — ⚠️ Warning — what looks off + snapshot excerpt. 📸 step-N.png`
+   Include all Acceptance items too as plain bullets.
+5. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
+6. A closing line: `Reviewed from [PR #<num>](<pr_url>) · @<commenter> — ping me again with \`@qailify review\` after you push fixes.`
 
 Also write the issue UUID (single line, no trailing newline) to
 `/tmp/qailify-linear-issue-uuid.txt` so Finalize can POST the comment.
@@ -160,7 +162,8 @@ Full report → [<ticket-id>](<ticket-url>)
 ```
 
 **Fallback case** (no Linear ticket linked): write the full report body (same content
-as step 4) to the file. Screenshots will be embedded inline by the Finalize step.
+as step 4, including the `<!-- qailify:review:v1 -->` marker on line 1) to the file.
+Screenshots will be embedded inline by the Finalize step.
 
 ### Rules
 
