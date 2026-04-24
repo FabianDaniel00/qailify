@@ -54,21 +54,28 @@ No Linear ticket → run the review, but the full report goes to the PR (see §5
 
 ## 3. Execute every step via Playwright MCP
 
-**Pre-flight** — after the first navigation, inject listeners via `browser_evaluate`:
+**Pre-flight** — after the first navigation, inject listeners via `browser_evaluate`.
+Re-inject this same script after **every** `browser_navigate` call (the guard
+prevents double-patching; re-running ensures the hook survives page reloads):
 ```javascript
-window.__qaErrors = [];
-const _origErr = console.error.bind(console);
-console.error = (...a) => {
-  window.__qaErrors.push('console.error: ' + a.map(x => {
-    try { return typeof x === 'string' ? x : JSON.stringify(x); } catch { return String(x); }
-  }).join(' '));
-  _origErr(...a);
-};
-window.addEventListener('error', e => window.__qaErrors.push('Error: ' + e.message + (e.filename ? ' at ' + e.filename + ':' + e.lineno : '')), true);
-window.addEventListener('unhandledrejection', e => window.__qaErrors.push('Unhandled: ' + String(e.reason)), true);
+if (!window.__qaErrors) window.__qaErrors = [];
+if (!window.__qaErrorsPatched) {
+  window.__qaErrorsPatched = true;
+  const _origErr = console.error.bind(console);
+  console.error = (...a) => {
+    window.__qaErrors.push('console.error: ' + a.map(x => {
+      try { return typeof x === 'string' ? x : JSON.stringify(x); } catch { return String(x); }
+    }).join(' '));
+    _origErr(...a);
+  };
+  window.addEventListener('error', e => window.__qaErrors.push('Error: ' + e.message + (e.filename ? ' at ' + e.filename + ':' + e.lineno : '')), true);
+  window.addEventListener('unhandledrejection', e => window.__qaErrors.push('Unhandled: ' + String(e.reason)), true);
+}
 ```
-After each step, `browser_evaluate` with `JSON.stringify(window.__qaErrors)` and
-report any non-empty result as a warning in that step's note.
+**After every action**, call `browser_evaluate` with `JSON.stringify(window.__qaErrors.splice(0))`.
+`splice(0)` drains the list so each step only reports its own errors.
+**You must** include any non-empty result verbatim in that step's note and mark the
+step at least `warn`. Do not silently omit JS errors.
 
 For each step:
 
@@ -78,19 +85,15 @@ For each step:
 3. **Only screenshot when it adds signal:** the UI visibly changed from the PR's
    diff, OR you observed an anomaly (failed assertion, wrong layout, unexpected
    text, JS error, regression). Skip for navigation-only or non-visual steps.
-   When you do capture:
+   When you do capture, call the `browser_take_screenshot` MCP tool (no
+   arguments — it saves to `/tmp/qailify-screenshots/` automatically), then
+   rename the newest file to `step-N.png`:
    ```bash
-   mkdir -p /tmp/qailify-screenshots
-   STEP_URL=$(get via browser_evaluate window.location.href)
-   npx --yes playwright@latest screenshot --browser chromium \
-     --wait-for-timeout 2000 \
-     "$STEP_URL" "/tmp/qailify-screenshots/step-N.png" 2>/dev/null \
-     && echo saved || echo skipped
+   mv "$(ls -t /tmp/qailify-screenshots/*.png 2>/dev/null | head -1)" \
+      /tmp/qailify-screenshots/step-N.png 2>/dev/null && echo saved || echo skipped
    ```
    Name files `step-N.png` where N is the **flat sequential index** across all
    sections (1.1→1, 1.2→2, 2.1→3, …). Gaps OK when a step has no screenshot.
-   **Never** call `browser_take_screenshot` — it embeds bytes inline and crashes
-   the review with API error 400.
 4. Record `pass` / `fail` / `warn` with a 1–3 sentence note. Include the
    `browser_snapshot` excerpt for fails/warnings. Reference screenshots as
    `📸 step-N.png` (no backticks — Finalize replaces with inline images).
@@ -190,6 +193,4 @@ Full report → [QA review on Linear](<ticket-url>)
 ## Rules
 
 - No commits, no PR edits — this job is read-only against the repo.
-- Failing/warning steps need both a `browser_snapshot` excerpt AND a screenshot
-  via the Playwright CLI command above.
-- Never call `browser_take_screenshot`.
+- Failing/warning steps need both a `browser_snapshot` excerpt AND a screenshot.
