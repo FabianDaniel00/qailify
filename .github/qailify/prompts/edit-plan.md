@@ -29,12 +29,25 @@ and **edit that comment in place** — do not post a new one.
 2. **Re-read fresh context** — the diff may have changed since the plan was written:
    - `gh pr diff "$QAILIFY_PR_NUMBER"`
    - Any new PR comments since the original plan.
-   - Re-check the Linear ticket via `mcp__linear` for new comments on the ticket.
+   - Re-check the Linear ticket for new comments using Bash (the `LINEAR_API_KEY` env var holds the key):
+     ```bash
+     python3 -c "
+     import os, json, subprocess
+     identifier = '<ID>'  # e.g. FAB-5
+     q = {'query': '{ issues(filter: {identifier: {eq: \"' + identifier + '\"}}) { nodes { id comments { nodes { body createdAt } } } } }'}
+     r = subprocess.run(['curl', '-sf', '-X', 'POST', 'https://api.linear.app/graphql',
+         '-H', 'Authorization: ' + os.environ.get('LINEAR_API_KEY',''),
+         '-H', 'Content-Type: application/json', '--data', json.dumps(q)],
+         capture_output=True, text=True)
+     print(r.stdout)
+     "
+     ```
 
 3. **Apply `$QAILIFY_EDIT_INSTRUCTIONS`** to the existing plan body. Rules:
    - Preserve the `<!-- qailify:plan:v1 -->` marker as the very first line (no leading
      whitespace before it).
    - Preserve the overall structure (Pre-flight / numbered sections / Acceptance).
+   - Steps use `- **Step N.N** —` format (no checkboxes). Acceptance items are plain bullets.
    - Keep steps that weren't touched by the instructions.
    - Update, add, or remove steps as the instructions direct.
    - After any additions or removals, **renumber all steps** sequentially so they run
@@ -56,12 +69,14 @@ and **edit that comment in place** — do not post a new one.
      --jq '.[] | select(.body | startswith("<!-- qailify:plan:v1 -->")) | .id')
    ```
 
-   Write the revised body to `/tmp/qailify-plan-updated.md`, then patch:
+   Write the revised body to `/tmp/qailify-plan-updated.md`, then patch using `jq`
+   to correctly encode the markdown body as JSON:
 
    ```bash
+   jq -n --rawfile body /tmp/qailify-plan-updated.md '{body: $body}' > /tmp/plan-updated-patch.json
    gh api -X PATCH \
      "repos/$GITHUB_REPOSITORY/issues/comments/$plan_comment_id" \
-     -f body=@/tmp/qailify-plan-updated.md
+     --input /tmp/plan-updated-patch.json
    ```
 
    Keep `<!-- qailify:plan:v1 -->` as the very first line (no leading whitespace)
