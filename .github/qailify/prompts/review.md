@@ -156,7 +156,7 @@ posts it to the PR after the job completes.
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
-Full report → [<ticket-id>](<ticket-url>)
+Full report → [<ticket-id> QA review](<ticket-url>)
 
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
