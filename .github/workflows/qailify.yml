@@ -721,16 +721,22 @@ jobs:
                                   header_args = []
                                   for h in headers:
                                       header_args += ["-H", f"{h['key']}: {h['value']}"]
+                                  # Use --upload-file (not --data-binary) for PUT: curl won't
+                                  # inject a Content-Type: application/x-www-form-urlencoded
+                                  # header that would break the pre-signed URL signature.
                                   ur = subprocess.run([
                                       "curl", "-s", "-X", "PUT",
                                       *header_args,
-                                      "--data-binary", f"@{png_path}",
+                                      "--upload-file", png_path,
                                       upload_url
                                   ], capture_output=True, text=True, timeout=60)
-                                  print(f"S3 PUT {filename}: rc={ur.returncode} resp={ur.stdout[:100]}")
-                                  if ur.returncode == 0:
+                                  print(f"GCS PUT {filename}: rc={ur.returncode} resp={ur.stdout[:200]}")
+                                  if ur.returncode == 0 and not ur.stdout.strip():
                                       screenshot_urls[filename] = asset_url
                                       print(f"Uploaded {filename} → {asset_url[:80]}")
+                                  elif ur.returncode == 0 and "<Error>" in ur.stdout:
+                                      print(f"GCS PUT {filename} API error: {ur.stdout[:300]}",
+                                            file=sys.stderr)
                           except Exception as e:
                               import traceback
                               print(f"Linear upload error for {filename}: {e}\n{traceback.format_exc()}",
