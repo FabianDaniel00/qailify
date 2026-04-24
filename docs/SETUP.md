@@ -1,117 +1,110 @@
 # Setup
 
-You need four things wired up before `@qailify` can do anything:
+## 1. Add the workflow
 
-1. The **QAIlify GitHub App** created and installed (so comments show as "QAIlify",
-   not "claude bot").
-2. Two **repo secrets**: `ANTHROPIC_API_KEY` and `LINEAR_API_KEY`.
-3. A **Linear ↔ GitHub integration** so the ticket gets auto-linked on the PR.
-4. The **logo** committed to `assets/qailify-logo.svg` (already in this repo) so the
-   inline `<img>` in comments resolves.
+In the repo you want QA coverage on, add `.github/workflows/qailify.yml`:
 
-## 1. Create the QAIlify GitHub App
+```yaml
+name: QAIlify
+on:
+  issue_comment:
+    types: [created]
 
-The commenter identity shown on PR/issue comments is tied to whichever GitHub App
-is installed and whose token the workflow uses. By default, `claude-code-action`
-uses the **Claude** app and comments show as _claude (Bot)_. To show **QAIlify**
-instead, create your own GitHub App.
+jobs:
+  qailify:
+    if: github.event.issue.pull_request != null && startsWith(github.event.comment.body, '@qailify')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # needed for the qailify-screenshots asset branch
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: FabianDaniel00/qailify@v1
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
+          start-app-cmd:     ${{ secrets.START_APP_CMD }}
+          app-url:           http://localhost:3000
+```
 
-### 1a. Create the App
+## Action inputs — full reference
 
-1. Go to **GitHub → Settings → Developer settings → GitHub Apps → New GitHub App**.
-2. Set:
-   - **App name**: `QAIlify` (must be unique across GitHub)
-   - **Homepage URL**: your repo URL
-   - **Webhook**: uncheck _Active_ (not needed)
-   - **Permissions**:
-     - Repository: _Issues_ → Read & write
-     - Repository: _Pull requests_ → Read & write
-     - Repository: _Contents_ → Read-only
-     - Repository: _Actions_ → Read-only
-3. Upload `assets/qailify-logo.svg` as the App's **logo** (square image, GitHub
-   accepts SVG).
-4. Click **Create GitHub App**.
-5. Note the **App ID** shown on the app settings page.
-6. Scroll to **Private keys** → **Generate a private key**. Save the `.pem` file.
+| Input              | Required | Default                 | What it does                                                                                                                                                                                |
+| ------------------ | :------: | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `anthropic-api-key` |   ✅     | —                       | Anthropic API key. Drives the Claude model.                                                                                                                                                 |
+| `linear-api-key`   |          | `""`                    | Linear personal API key. Without it, the full QA report lands inline on the PR instead of the linked Linear ticket.                                                                          |
+| `start-app-cmd`    |          | `""`                    | Shell command that boots the app under test before `@qailify review`. Runs in the PR root. Example: `cd sample-app && npm ci && npm run build && npm run start -- -p 3000`. Plan/edit_plan don't need it. |
+| `app-url`          |          | `http://localhost:3000` | URL that must become reachable before the review starts. Point it at `localhost` after `start-app-cmd` binds a port, or at a preview-deployment URL if you leave `start-app-cmd` empty.       |
+| `browsers`         |          | `chromium`              | Comma-separated list of Playwright browsers to exercise. Valid values: `chromium`, `firefox`, `webkit`. The first entry is the MCP primary (full plan runs there); extras get a cross-browser visual check. |
+| `check-responsive` |          | `"false"`               | When `"true"`, the review also walks key plan steps at 375×667 mobile viewport and flags layout regressions.                                                                                  |
+| `model`            |          | `claude-sonnet-4-6`     | Claude model ID. QAIlify was tuned on Sonnet 4.6 with extended thinking.                                                                                                                     |
+| `app-id`           |          | `""`                    | Optional numeric GitHub App ID. When set with `app-private-key`, comments post under that App's identity; otherwise they post as `github-actions[bot]`.                                       |
+| `app-private-key`  |          | `""`                    | Optional `.pem` contents of the GitHub App private key.                                                                                                                                      |
 
-### 1b. Install the App on your repo
+## 2. Add secrets
 
-On the App settings page → **Install App** → select your repo.
+In **Settings → Secrets and variables → Actions**:
 
-### 1c. Add the App secrets
+| Secret              | Required | Where to get it                                                                        |
+| ------------------- | :------: | -------------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY` |    ✅    | <https://console.anthropic.com/> → API keys                                            |
+| `LINEAR_API_KEY`    |          | Linear → Settings → Account → Security & Access → **Personal API keys**                |
+| `START_APP_CMD`     |          | Shell command that boots your app, e.g. `npm ci && npm run build && npm start -- -p 3000`. Can also be passed inline on the action if not sensitive. |
 
-In **Settings → Secrets and variables → Actions**, add:
+Without `LINEAR_API_KEY`, the full QA report lands inline on the PR instead of
+the linked Linear ticket. Without `START_APP_CMD`, `@qailify review` will fail —
+plan/edit_plan still work.
 
-| Secret                    | Value                                                      |
-| ------------------------- | ---------------------------------------------------------- |
-| `QAILIFY_APP_ID`          | The numeric App ID from step 5                             |
-| `QAILIFY_APP_PRIVATE_KEY` | Full contents of the `.pem` file (multi-line secret is OK) |
-
-That's it. The workflow already contains a `Generate QAIlify app token` step in
-every job that automatically activates when these two secrets are present. When they
-are, every comment — the instant "working on it" message, the plan, the review
-summary, and any error message — will be posted under the **QAIlify** identity with
-the logo you uploaded as the App's avatar.
-
-### Fallback (no custom App)
-
-If you skip this step, the workflow still works fine. The instant status comment and
-the error comment are posted using `GITHUB_TOKEN` (shows as _github-actions Bot_),
-and the Claude action comments appear as _claude Bot_. The QAIlify branding inside
-the comment body is still present in all cases.
-
-## 2. Secrets
-
-In **Settings → Secrets and variables → Actions** on the repo, add:
-
-| Secret              | Where to get it                                                         |
-| ------------------- | ----------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY` | <https://console.anthropic.com/> → API keys                             |
-| `LINEAR_API_KEY`    | Linear → Settings → Account → Security & Access → **Personal API keys** |
-
-> If your org blocks personal API keys, you can swap the Linear MCP server in
-> `.github/qailify/mcp-config.json` for one that speaks OAuth (several exist on npm)
-> and stash an OAuth token in `LINEAR_API_KEY` instead. The `mcp-config.json` just
-> passes the env var through.
-
-## 3. Linear integration
+## 3. Linear integration (optional)
 
 Install the Linear GitHub integration from
-<https://linear.app/settings/integrations/github>. Once connected, Linear will
-automatically comment on PRs with links to matching issues whenever your PR title,
-branch name, or description contains an issue ID (e.g. `ABC-123`).
+<https://linear.app/settings/integrations/github>. Once connected, Linear
+auto-comments each PR with its linked issue URL whenever the PR title, branch
+name, or description contains an issue ID (e.g. `ABC-123`).
 
 The bot detects Linear tickets by scanning PR body + comments for
-`linear.app/<workspace>/issue/<ID>` URLs, so any mechanism that surfaces that URL in
-the PR (manual paste, Linear auto-comment, description line) will work.
+`linear.app/<workspace>/issue/<ID>` URLs — any mechanism that surfaces that URL
+will work (manual paste, Linear auto-comment, description line).
 
-## 4. Verify
+## 4. Branded comments (optional)
 
-Open a PR, comment `@qailify plan`. Within ~30s you should see:
+By default, QAIlify comments post as `github-actions[bot]`. To post as your own
+GitHub App (custom name + avatar):
 
-- A check run appearing under the PR named **QAIlify / plan**.
-- A PR comment authored by the Claude app whose first line is
-  `<!-- qailify:plan:v1 -->`.
+1. **GitHub → Settings → Developer settings → GitHub Apps → New GitHub App**
+2. **Permissions** (repository):
+   - Issues: Read & write
+   - Pull requests: Read & write
+   - Contents: Read & write (for the screenshot asset branch fallback)
+   - Actions: Read-only
+3. **Webhook**: uncheck _Active_.
+4. Upload `assets/qailify-logo.png` (or your own) as the App logo.
+5. Create the App, note the **App ID**, generate a private key (`.pem`).
+6. Install the App on the repo.
+7. Add secrets:
+   - `QAILIFY_APP_ID` — numeric App ID
+   - `QAILIFY_APP_PRIVATE_KEY` — full `.pem` contents
+8. Pass them to the action:
+   ```yaml
+   - uses: FabianDaniel00/qailify@v1
+     with:
+       …
+       app-id:          ${{ secrets.QAILIFY_APP_ID }}
+       app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
+   ```
 
-If the check fails, open the job logs. The most common issues:
+## 5. Verify
 
-- **Missing secret** → action errors out before even starting Claude. Double-check
-  secret names (case-sensitive).
-- **Linear MCP fails to start** → `mcp-server-linear` couldn't authenticate.
-  Test the API key locally: `LINEAR_API_KEY=… npx -y mcp-server-linear`.
-- **`@qailify` not detected** → the workflow only responds when the _entire comment_
-  starts with `@qailify`. Leading whitespace is OK; a reply-quote line before it is
-  not.
+On a PR in the consuming repo, comment `@qailify plan`. Within ~30s:
 
-## Adapting to your own app
+- A check run appears named **QAIlify / qailify**.
+- A PR comment is posted whose first line is `<!-- qailify:plan:v1 -->`.
 
-The bundled workflow spins up `sample-app/` on `localhost:3000`. For a real project,
-replace that step with either:
+If it fails, open the job logs. Common issues:
 
-- **Local boot**: swap `working-directory`, `npm ci && npm run build && npm run start`
-  for whatever starts your app. Make sure it binds to a port and stays up long enough
-  for the review step.
-- **Preview deployment**: replace the boot step with
-  `npx wait-on "$DEPLOY_URL" --timeout 600000`, and set `QAILIFY_TARGET_URL` to
-  `$DEPLOY_URL`. Most teams trigger the review job from the
-  `deployment_status` event instead of `issue_comment` in that case.
+- **Missing `ANTHROPIC_API_KEY`** — action fails before Claude starts.
+- **`@qailify` not detected** — the comment must start with `@qailify`. Leading
+  whitespace is OK; a reply-quote line before it is not.
+- **Review times out starting the app** — check `START_APP_CMD` and the `app log`
+  tail printed at the end of the run. Default wait timeout is 5 minutes.

@@ -3,69 +3,75 @@
 Three commands. All triggered by a PR comment whose **first line** begins with
 `@qailify`.
 
-## `@qailify plan`
+## `@qailify plan [optional guidance]`
 
 Generates a QA review plan.
 
-- Input: the PR diff, title, description, all prior comments, and the linked Linear
+- Input: the PR diff, title, description, prior comments, and the linked Linear
   ticket (title, description, comments).
-- Output: a single PR comment, the first line of which is
-  `<!-- qailify:plan:v1 -->`. The PR author is `@`-mentioned at the bottom.
+- Optional trailing text is passed to Claude as extra guidance (e.g. focus,
+  priorities, areas to skip). Example:
+  ```
+  @qailify plan focus on keyboard a11y and skip mobile viewports
+  ```
+- Output: a single PR comment, first line `<!-- qailify:plan:v1 -->`. The PR
+  author is `@`-mentioned at the bottom.
 
-Re-running `@qailify plan` does **not** overwrite — it'll notice the existing plan
-and skip. Use `@qailify edit_plan …` to revise.
+Re-running `@qailify plan` **replaces** the existing plan in place (duplicates
+are deleted).
 
 ## `@qailify edit_plan <instructions>`
 
 Revises the existing plan comment in place.
 
-- `<instructions>` is free-form. Everything after `edit_plan ` on the trigger
-  comment is passed verbatim to Claude.
-- Output: the same plan comment, edited. No second comment is posted; the asker is
-  `@`-mentioned in the updated plan footer.
+- `<instructions>` is free-form; everything after `edit_plan ` is passed to the model.
+- Output: the same plan comment, edited. No second comment. The asker is
+  `@`-mentioned in the updated footer.
 
-Manually editing the plan comment yourself also works — the `<!-- qailify:plan:v1 -->`
-marker is all the bot needs to locate it on the next `review` run.
+Manually editing the plan comment also works — the `<!-- qailify:plan:v1 -->`
+marker is all `review` needs to locate it.
 
 Examples:
-
 ```
 @qailify edit_plan add a step to verify keyboard focus order
 @qailify edit_plan drop the mobile viewport checks — this PR is desktop-only
-@qailify edit_plan the acceptance criteria changed on the Linear ticket, re-read it
+@qailify edit_plan the Linear acceptance criteria changed, re-read the ticket
 ```
 
 ## `@qailify review`
 
 Executes the plan.
 
-- Boots a headless Chromium via Playwright MCP against the app under test (for this
-  repo: `sample-app/` on `http://localhost:3000`; for your repo: whatever you wire
-  the workflow up to).
-- Walks every step in the plan; records pass / fail / warn; screenshots any anomaly.
+- Boots a headless browser via Playwright MCP against the app under test.
+- Walks every plan step; records pass / fail / warn; screenshots any anomaly.
+- If `check-responsive: "true"`, re-walks the highest-risk steps at 375×667.
+- If `browsers` lists more than one, takes a cross-browser visual pass after
+  the primary run (Firefox / WebKit via CLI screenshots).
 - Posts the **full report** (plan + results + screenshots) as a comment on the
   linked Linear ticket.
 - Posts a **short reference comment** on the PR (first line:
   `<!-- qailify:review:v1 -->`) pointing at the Linear comment.
-- If no Linear ticket is linked, inlines the full report in the PR comment instead.
+- No Linear ticket linked → full report is inlined on the PR.
 
-Re-run as many times as you like. Each run produces a fresh review comment.
+Re-running updates the same Linear comment (and the same PR comment) so you
+don't stack comments across iterations.
 
 ## Expected artifacts
 
-After a full run of `plan → review` on a PR, you should see:
+After a full `plan → review` cycle:
 
 - 1 PR comment: the plan (one per PR, edited over time).
-- 1+ PR comments: one reference per `@qailify review` invocation.
-- 1+ Linear comments on the linked issue: one full report per `@qailify review`
-  invocation, each with inline screenshots for any fail/warn step.
+- 1 PR comment: the review reference (or full report if no Linear). Updated in
+  place on re-runs.
+- 1 Linear comment on the linked issue: full report with inline screenshots for
+  any fail/warn step. Updated in place on re-runs.
 
 ## Troubleshooting
 
 | Symptom                                                  | Likely cause                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| No check run starts when you comment                     | Comment didn't start with `@qailify`, or workflow isn't on the branch yet (merge to `main`).   |
-| Plan posts but is generic / ignores the Linear ticket    | Linear auto-comment didn't fire, or `LINEAR_API_KEY` is invalid. Check the plan job logs.      |
-| Review fails with `ECONNREFUSED localhost:3000`          | Sample app didn't start. Check the `sample-app log` tail printed at the end of the review job. |
-| Review skips all steps as "skipped"                      | Plan body couldn't be parsed. Ensure the plan still has the `<!-- qailify:plan:v1 -->` marker. |
-| Screenshots missing from Linear comment                  | `LINEAR_API_KEY` lacks attachment scope, or the MCP server doesn't support attachments yet.    |
+| No check run starts when you comment                     | Comment didn't start with `@qailify`, or workflow isn't on `main` yet.                         |
+| Plan posts but is generic / ignores the Linear ticket    | Linear auto-comment didn't fire, or `LINEAR_API_KEY` is invalid. Check the job logs.           |
+| Review fails with `ECONNREFUSED`                         | `start-app-cmd` didn't bring up the app. Check the `app log` tail at the end of the review job. |
+| Review skips all steps                                   | Plan body couldn't be parsed. Ensure the plan still has the `<!-- qailify:plan:v1 -->` marker. |
+| Screenshots missing from Linear                          | No `LINEAR_API_KEY` → bot falls back to `raw.githubusercontent.com` URLs which private-repo viewers in Linear can't load. Fix by providing the key. |

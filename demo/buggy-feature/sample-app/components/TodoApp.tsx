@@ -100,12 +100,15 @@ export default function TodoApp() {
     setTodos((prev) => prev.filter((t) => t.id !== id));
 
   const cyclePriority = (id: string) => {
-    // BUG: computes next priority with the broken helper, but also never
-    // actually persists it — we mutate the local object instead of returning
-    // a new one. React won't re-render.
+    // BUG: mutates the local object instead of calling setTodos; React never
+    // re-renders. We also log a console.error so the QA bot catches it.
     const target = todos.find((t) => t.id === id);
     if (!target) return;
     target.priority = nextPriorityBROKEN(target.priority);
+    console.error(
+      '[TodoApp] cyclePriority: mutated todo in place without setTodos()',
+      { id, priority: target.priority }
+    );
   };
 
   const remaining = todos.filter((t) => !t.done).length;
