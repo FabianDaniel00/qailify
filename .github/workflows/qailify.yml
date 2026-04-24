@@ -159,14 +159,18 @@ jobs:
 
           cost_str = ""
           try:
-              cost_file = os.path.join(os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp"), "claude-execution-output.json")
+              runner_temp = os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp")
+              cost_file = os.path.join(runner_temp, "claude-execution-output.json")
+              print(f"Cost file: {cost_file} (exists: {os.path.exists(cost_file)})")
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
-                      cost_usd = json.load(f).get("total_cost_usd", 0)
+                      cost_data = json.load(f)
+                  cost_usd = cost_data.get("total_cost_usd", 0)
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
-          except Exception:
-              pass
+                      print(f"Cost: {cost_str}")
+          except Exception as e:
+              print(f"Warning: could not read cost file: {e}", file=sys.stderr)
 
           def patch_comment(cid, body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
@@ -199,12 +203,12 @@ jobs:
                       footer_parts.append(f"API cost: {cost_str}")
                   if status_id and footer_parts:
                       r = subprocess.run(
-                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
-                           "--jq", ".body"],
+                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}"],
                           capture_output=True, text=True, check=True
                       )
+                      existing_body = json.loads(r.stdout).get("body", "")
                       footer = "_" + " · ".join(footer_parts) + "_"
-                      new_body = r.stdout.strip() + f"\n\n---\n{footer}"
+                      new_body = existing_body + f"\n\n---\n{footer}"
                       patch_comment(status_id, new_body)
                       print(f"Stamped footer: {', '.join(footer_parts)}")
               except Exception as e:
@@ -343,14 +347,18 @@ jobs:
 
           cost_str = ""
           try:
-              cost_file = os.path.join(os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp"), "claude-execution-output.json")
+              runner_temp = os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp")
+              cost_file = os.path.join(runner_temp, "claude-execution-output.json")
+              print(f"Cost file: {cost_file} (exists: {os.path.exists(cost_file)})")
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
-                      cost_usd = json.load(f).get("total_cost_usd", 0)
+                      cost_data = json.load(f)
+                  cost_usd = cost_data.get("total_cost_usd", 0)
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
-          except Exception:
-              pass
+                      print(f"Cost: {cost_str}")
+          except Exception as e:
+              print(f"Warning: could not read cost file: {e}", file=sys.stderr)
 
           def patch_comment(cid, body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
@@ -383,12 +391,12 @@ jobs:
                       footer_parts.append(f"API cost: {cost_str}")
                   if status_id and footer_parts:
                       r = subprocess.run(
-                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
-                           "--jq", ".body"],
+                          ["gh", "api", f"repos/{repo}/issues/comments/{status_id}"],
                           capture_output=True, text=True, check=True
                       )
+                      existing_body = json.loads(r.stdout).get("body", "")
                       footer = "_" + " · ".join(footer_parts) + "_"
-                      new_body = r.stdout.strip() + f"\n\n---\n{footer}"
+                      new_body = existing_body + f"\n\n---\n{footer}"
                       patch_comment(status_id, new_body)
                       print(f"Stamped footer: {', '.join(footer_parts)}")
               except Exception as e:
@@ -606,14 +614,18 @@ jobs:
 
           cost_str = ""
           try:
-              cost_file = os.path.join(os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp"), "claude-execution-output.json")
+              runner_temp = os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp")
+              cost_file = os.path.join(runner_temp, "claude-execution-output.json")
+              print(f"Cost file: {cost_file} (exists: {os.path.exists(cost_file)})")
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
-                      cost_usd = json.load(f).get("total_cost_usd", 0)
+                      cost_data = json.load(f)
+                  cost_usd = cost_data.get("total_cost_usd", 0)
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
-          except Exception:
-              pass
+                      print(f"Cost: {cost_str}")
+          except Exception as e:
+              print(f"Warning: could not read cost file: {e}", file=sys.stderr)
 
           def patch_comment(cid, body):
               with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
@@ -640,7 +652,8 @@ jobs:
           if outcome == "success":
               # --- Upload screenshots to GitHub, build URL map ---
               screenshot_urls = {}
-              for png_path in sorted(glob.glob("/tmp/qailify-screenshots/step-*.png")):
+              all_screenshots = sorted(glob.glob("/tmp/qailify-screenshots/step-*.png"))
+              for png_path in all_screenshots:
                   filename = os.path.basename(png_path)
                   try:
                       ru = subprocess.run([
@@ -651,14 +664,21 @@ jobs:
                           "--data-binary", f"@{png_path}",
                           f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
                       ], capture_output=True, text=True, timeout=30)
-                      print(f"Upload {filename}: rc={ru.returncode} resp={ru.stdout[:300]}")
+                      print(f"Upload {filename}: rc={ru.returncode} resp={ru.stdout[:400]}")
                       if ru.returncode == 0 and ru.stdout.strip():
                           data = json.loads(ru.stdout)
-                          url = data.get("href") or data.get("url") or data.get("browser_download_url")
-                          if url and url.startswith("https://"):
-                              screenshot_urls[filename] = url
+                          if isinstance(data, dict) and data.get("message"):
+                              print(f"Upload {filename} API error: {data['message'][:200]}")
+                          else:
+                              url = data.get("href") or data.get("browser_download_url") or data.get("url")
+                              if url and url.startswith("https://"):
+                                  screenshot_urls[filename] = url
+                                  print(f"Upload {filename} embedded: {url[:100]}")
                   except Exception as e:
                       print(f"Upload skipped for {filename}: {e}", file=sys.stderr)
+
+              missing_screenshots = [os.path.basename(p) for p in all_screenshots if os.path.basename(p) not in screenshot_urls]
+              artifact_note = f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url})_" if missing_screenshots else ""
 
               def embed_screenshots(text):
                   for filename, url in screenshot_urls.items():
@@ -677,10 +697,22 @@ jobs:
                   with open(linear_uuid_file) as f:
                       issue_uuid = f.read().strip()
                   with open(linear_report_file) as f:
-                      linear_body = embed_screenshots(f.read().strip())
+                      raw_body = embed_screenshots(f.read().strip())
+                  # Strip HTML comment marker — Linear renders it as visible text
+                  linear_body = raw_body.replace("<!-- qailify:review:v1 -->\n", "").replace("<!-- qailify:review:v1 -->", "").strip()
+                  # Append footer + artifact note to Linear body
+                  linear_footer_parts = []
+                  if elapsed_str:
+                      linear_footer_parts.append(f"Generated in {elapsed_str}")
+                  if cost_str:
+                      linear_footer_parts.append(f"API cost: {cost_str}")
+                  if linear_footer_parts:
+                      linear_body += "\n\n---\n_" + " · ".join(linear_footer_parts) + "_"
+                  if artifact_note:
+                      linear_body += artifact_note
                   if issue_uuid:
                       try:
-                          # Check for existing review comment to update
+                          # Find existing review comment (by PR number + header, or old marker for backward compat)
                           existing_comment_id = None
                           qr = {"query": f'{{ issue(id: "{issue_uuid}") {{ comments {{ nodes {{ id body }} }} }} }}'}
                           qres = subprocess.run(["curl", "-s", "-X", "POST",
@@ -691,8 +723,11 @@ jobs:
                               capture_output=True, text=True, timeout=30)
                           qdata = json.loads(qres.stdout)
                           for node in (qdata.get("data", {}).get("issue", {}).get("comments", {}).get("nodes", []) or []):
-                              if "<!-- qailify:review:v1 -->" in node.get("body", ""):
+                              body_text = node.get("body", "")
+                              if ("<!-- qailify:review:v1 -->" in body_text
+                                      or (f"[PR #{pr_number}]" in body_text and "🧪 QA Review" in body_text)):
                                   existing_comment_id = node["id"]
+                                  break
 
                           if existing_comment_id:
                               mutation = {"query": f'mutation {{ commentUpdate(id: "{existing_comment_id}", input: {{body: {json.dumps(linear_body)}}}) {{ success comment {{ id url }} }} }}'}
@@ -730,7 +765,7 @@ jobs:
               if os.path.exists(report_file):
                   with open(report_file) as f:
                       body = embed_screenshots(f.read().strip())
-                  body += footer
+                  body += footer + artifact_note
                   if status_id:
                       patch_comment(status_id, body)
                   else:
@@ -738,13 +773,13 @@ jobs:
                   print(f"Posted review result ({elapsed_str})")
               else:
                   try:
-                      if status_id and footer:
+                      if status_id and (footer or artifact_note):
                           r = subprocess.run(
-                              ["gh", "api", f"repos/{repo}/issues/comments/{status_id}",
-                               "--jq", ".body"],
+                              ["gh", "api", f"repos/{repo}/issues/comments/{status_id}"],
                               capture_output=True, text=True, check=True
                           )
-                          patch_comment(status_id, r.stdout.strip() + footer)
+                          existing_body = json.loads(r.stdout).get("body", "")
+                          patch_comment(status_id, existing_body + footer + artifact_note)
                   except Exception as e:
                       print(f"Warning: could not update comment: {e}", file=sys.stderr)
           else:
