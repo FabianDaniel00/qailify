@@ -44,7 +44,7 @@ Executes the plan.
 
 - Boots a headless browser via Playwright MCP against the app under test.
 - Walks every plan step; records pass / fail / warn; screenshots any anomaly.
-- If `check-responsive: "true"`, re-walks the highest-risk steps at 375×667.
+- If `check-responsive: true`, re-walks the highest-risk steps at 375×667.
 - If `browsers` lists more than one, takes a cross-browser visual pass after
   the primary run (Firefox / WebKit via CLI screenshots).
 - Posts the **full report** (plan + results + screenshots) as a comment on the
