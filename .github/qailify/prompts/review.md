@@ -81,14 +81,22 @@ window.addEventListener('unhandledrejection', e => window.__qaErrors.push('Unhan
 After each step, run `browser_evaluate` with expression `JSON.stringify(window.__qaErrors)`
 and report any non-empty result as a warning in that step's note.
 
-For each step in the plan, number screenshots sequentially (step-1.png, step-2.png, …)
-across all sections, regardless of section numbering.
+When you capture a screenshot, name it `step-N.png` where N is the flat sequential
+index of the step across all sections (Step 1.1 → 1, Step 1.2 → 2, Step 2.1 → 3, …).
+If you skip screenshots for some steps, you'll skip those numbers — that's fine. What
+matters is that the filename on disk matches the `📸 step-N.png` reference in the
+Results line, since Finalize embeds by exact filename match.
 
 1. Use `mcp__playwright` navigation / interaction tools to perform the **action**.
 2. Verify the **expected result** — prefer accessibility-tree snapshots over brittle
    pixel matching. Use `browser_snapshot` / `browser_evaluate` as needed.
-3. After each step, capture a screenshot to document the UI state — for **all** steps,
-   not just failures. This gives a visual record of UI changes introduced by the PR:
+3. **Only capture a screenshot when it adds signal** — not for every step. Capture if:
+   - The UI visibly changed in a way caused by the PR's diff (new/removed/restyled
+     components on the touched surface), **or**
+   - You observed an anomaly — failed assertion, wrong layout, unexpected text, JS error,
+     visual regression, console warning, or anything that looks off.
+   Skip screenshots for steps that just navigate to a URL you already captured, or that
+   only assert non-visual state (e.g. a value in `localStorage`). When you do capture:
    - Use `browser_evaluate` to get the current URL: `window.location.href`
    - Save a screenshot via Bash using the Playwright CLI (avoids inline image bytes
      that crash the review with API error 400):
@@ -100,6 +108,8 @@ across all sections, regardless of section numbering.
        "$STEP_URL" "/tmp/qailify-screenshots/step-N.png" 2>/dev/null \
        && echo "screenshot saved" || echo "screenshot skipped"
      ```
+   - Number screenshots by the step they document (`step-1.png` for Step 1.1, etc).
+     If a step has no screenshot, omit the `📸` reference from its Results line.
    - **Do not call `browser_take_screenshot`** — it returns image bytes inline and
      crashes the review with API error 400.
 4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note. Include the
@@ -128,11 +138,13 @@ in this order:
 1. The marker `<!-- qailify:review:v1 -->` as the very first line (the Finalize step uses
    this to find the comment and update it on re-runs instead of creating a duplicate).
 2. A header linking back to the PR: `## 🧪 QA Review — [PR #<num>](<pr_url>) (<branch>)`
-3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line), but **convert all step bullet items to checked checkboxes**: replace every `- **Step` with `- [x] **Step`. Acceptance items remain as plain bullets.
+3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line), with checkbox conversions:
+   - Every `- **Step` → `- [x] **Step` (always checked — indicates the step was reviewed).
+   - Every Acceptance bullet (`- <text>` under the `### Acceptance` heading) → `- [x] <text>` if the criterion was met, `- [ ] <text>` if not. Judge each criterion against your observed results (e.g. "No unexpected console errors" is checked only if `window.__qaErrors` stayed empty across all steps).
 4. A **Results** section — a plain bulleted list (no checkboxes), one item per step:
-   - `- **Step N.N** — ✅ Pass — brief note. 📸 step-N.png`
-   - `- **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png`
-   - `- **Step N.N** — ⚠️ Warning — what looks off + snapshot excerpt. 📸 step-N.png`
+   - `- **Step N.N** — ✅ Pass — brief note.` (append ` 📸 step-N.png` only if you captured a screenshot for this step)
+   - `- **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png` (screenshots are mandatory for failures)
+   - `- **Step N.N** — ⚠️ Warning — what looks off + snapshot excerpt. 📸 step-N.png` (screenshots are mandatory for warnings)
    Include all Acceptance items too as plain bullets.
 5. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
 6. A closing line: `Reviewed from [PR #<num>](<pr_url>) · @<commenter> — ping me again with \`@qailify review\` after you push fixes.`
