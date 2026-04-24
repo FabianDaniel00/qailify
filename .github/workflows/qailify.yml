@@ -205,9 +205,8 @@ jobs:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
               parts.append(
-                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-                  "Linear MCP authentication failure, or Claude hitting the turn limit — "
-                  "if the latter, just run the command again._"
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` or `LINEAR_API_KEY` secret, "
+                  "or Claude hitting the turn limit — if the latter, just run the command again._"
               )
               body = "".join(parts)
               if status_id:
@@ -373,9 +372,8 @@ jobs:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
               parts.append(
-                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-                  "Linear MCP authentication failure, or Claude hitting the turn limit — "
-                  "if the latter, just run the command again._"
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` or `LINEAR_API_KEY` secret, "
+                  "or Claude hitting the turn limit — if the latter, just run the command again._"
               )
               body = "".join(parts)
               if status_id:
@@ -544,27 +542,29 @@ jobs:
       - name: Finalize
         if: always()
         env:
-          GH_TOKEN:      ${{ steps.app-token.outputs.token || github.token }}
-          PR_NUMBER:     ${{ needs.dispatch.outputs.pr_number }}
-          COMMENTER:     ${{ needs.dispatch.outputs.commenter }}
-          COMMAND:       review
-          OUTCOME:       ${{ steps.claude.outcome }}
-          CLAUDE_OUTPUT: ${{ steps.claude.outputs.output }}
+          GH_TOKEN:        ${{ steps.app-token.outputs.token || github.token }}
+          LINEAR_API_KEY:  ${{ secrets.LINEAR_API_KEY }}
+          PR_NUMBER:       ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER:       ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:         review
+          OUTCOME:         ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT:   ${{ steps.claude.outputs.output }}
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, sys, time, subprocess, json, tempfile
+          import os, sys, time, glob, subprocess, json, tempfile
 
-          outcome     = os.environ.get("OUTCOME", "failure")
-          status_id   = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-          commenter   = os.environ["COMMENTER"]
-          pr_number   = os.environ["PR_NUMBER"]
-          repo        = os.environ["GITHUB_REPOSITORY"]
-          run_id      = os.environ["GITHUB_RUN_ID"]
-          command     = os.environ["COMMAND"]
-          run_url     = f"https://github.com/{repo}/actions/runs/{run_id}"
-          start_raw   = os.environ.get("QAILIFY_START_TIME", "")
-          elapsed_str = ""
+          outcome         = os.environ.get("OUTCOME", "failure")
+          status_id       = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+          commenter       = os.environ["COMMENTER"]
+          pr_number       = os.environ["PR_NUMBER"]
+          repo            = os.environ["GITHUB_REPOSITORY"]
+          run_id          = os.environ["GITHUB_RUN_ID"]
+          command         = os.environ["COMMAND"]
+          gh_token        = os.environ.get("GH_TOKEN", "")
+          linear_api_key  = os.environ.get("LINEAR_API_KEY", "")
+          start_raw       = os.environ.get("QAILIFY_START_TIME", "")
+          elapsed_str     = ""
           if start_raw:
               elapsed = int(time.time()) - int(start_raw)
               elapsed_str = f"{elapsed//60}m {elapsed%60}s" if elapsed >= 60 else f"{elapsed}s"
@@ -592,33 +592,68 @@ jobs:
                   raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
+              # --- Upload screenshots to GitHub, build URL map ---
+              screenshot_urls = {}
+              for png_path in sorted(glob.glob("/tmp/qailify-screenshots/step-*.png")):
+                  filename = os.path.basename(png_path)
+                  try:
+                      ru = subprocess.run([
+                          "curl", "-s", "-X", "POST",
+                          "-H", f"Authorization: Bearer {gh_token}",
+                          "-H", "Accept: application/vnd.github+json",
+                          "-H", "Content-Type: image/png",
+                          "--data-binary", f"@{png_path}",
+                          f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
+                      ], capture_output=True, text=True, timeout=30)
+                      print(f"Upload {filename}: rc={ru.returncode} resp={ru.stdout[:200]}")
+                      if ru.returncode == 0 and ru.stdout.strip():
+                          data = json.loads(ru.stdout)
+                          url = data.get("href") or data.get("url") or data.get("browser_download_url")
+                          if url and url.startswith("https://"):
+                              screenshot_urls[filename] = url
+                  except Exception as e:
+                      print(f"Upload skipped for {filename}: {e}", file=sys.stderr)
+
+              def embed_screenshots(text):
+                  for filename, url in screenshot_urls.items():
+                      step_name = filename.replace(".png", "")
+                      text = text.replace(f"`📸 {filename}`", f"![{step_name}]({url})")
+                      text = text.replace(f"📸 {filename}", f"![{step_name}]({url})")
+                  return text
+
+              # --- Post Linear report (if files exist) ---
+              linear_report_file   = "/tmp/qailify-linear-report.md"
+              linear_uuid_file     = "/tmp/qailify-linear-issue-uuid.txt"
+              if (os.path.exists(linear_report_file)
+                      and os.path.getsize(linear_report_file) > 0
+                      and os.path.exists(linear_uuid_file)
+                      and linear_api_key):
+                  with open(linear_uuid_file) as f:
+                      issue_uuid = f.read().strip()
+                  with open(linear_report_file) as f:
+                      linear_body = embed_screenshots(f.read().strip())
+                  if issue_uuid:
+                      try:
+                          mutation = {"query": f'mutation {{ commentCreate(input: {{issueId: "{issue_uuid}", body: {json.dumps(linear_body)}}}) {{ success comment {{ id url }} }} }}'}
+                          lr = subprocess.run(["curl", "-s", "-X", "POST",
+                              "https://api.linear.app/graphql",
+                              "-H", f"Authorization: {linear_api_key}",
+                              "-H", "Content-Type: application/json",
+                              "--data", json.dumps(mutation)],
+                              capture_output=True, text=True, timeout=30)
+                          ldata = json.loads(lr.stdout)
+                          if ldata.get("data", {}).get("commentCreate", {}).get("success"):
+                              print("Linear comment posted:", ldata["data"]["commentCreate"]["comment"]["url"])
+                          else:
+                              print(f"Linear error: {lr.stdout[:300]}", file=sys.stderr)
+                      except Exception as e:
+                          print(f"Linear posting failed: {e}", file=sys.stderr)
+
+              # --- Post GitHub PR comment ---
               report_file = "/tmp/qailify-review-ref.md"
               if os.path.exists(report_file):
-                  with open(report_file, 'r') as f:
-                      body = f.read().strip()
-                  # Try to embed screenshots inline
-                  import glob
-                  gh_token = os.environ.get("GH_TOKEN", "")
-                  for png_path in sorted(glob.glob("/tmp/qailify-screenshots/step-*.png")):
-                      filename = os.path.basename(png_path)
-                      step_name = filename.replace(".png", "")
-                      try:
-                          ru = subprocess.run([
-                              "curl", "-sf", "-X", "POST",
-                              "-H", f"Authorization: token {gh_token}",
-                              "-H", "Accept: application/vnd.github+json",
-                              "-H", "Content-Type: image/png",
-                              "--data-binary", f"@{png_path}",
-                              f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
-                          ], capture_output=True, text=True, timeout=30)
-                          if ru.returncode == 0 and ru.stdout.strip():
-                              data = json.loads(ru.stdout)
-                              url = data.get("browser_download_url") or data.get("url")
-                              if url and url.startswith("https://"):
-                                  body = body.replace(f"📸 {filename}", f"![{step_name}]({url})")
-                                  print(f"Embedded {filename}: {url}")
-                      except Exception as e:
-                          print(f"Screenshot upload skipped for {filename}: {e}", file=sys.stderr)
+                  with open(report_file) as f:
+                      body = embed_screenshots(f.read().strip())
                   if elapsed_str:
                       body += f"\n\n---\n_Generated in {elapsed_str}_"
                   if status_id:
@@ -636,7 +671,6 @@ jobs:
                           )
                           new_body = r.stdout.strip() + f"\n\n---\n_Generated in {elapsed_str}_"
                           patch_comment(status_id, new_body)
-                          print(f"Stamped elapsed time on existing comment: {elapsed_str}")
                   except Exception as e:
                       print(f"Warning: could not update comment: {e}", file=sys.stderr)
           else:
@@ -652,9 +686,8 @@ jobs:
                   truncated = claude_out[:800] + ("…" if len(claude_out) > 800 else "")
                   parts.append(f"\n**Last Claude message:**\n```\n{truncated}\n```\n")
               parts.append(
-                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` / `LINEAR_API_KEY` secret, "
-                  "Linear MCP authentication failure, the sample app failing to start "
-                  "(check the `sample-app log` section in the job output), "
+                  "\n> _Common causes: missing `ANTHROPIC_API_KEY` secret, the sample app "
+                  "failing to start (check the `sample-app log` section in the job output), "
                   "or Claude hitting the turn limit — if the latter, run `@qailify review` again._"
               )
               body = "".join(parts)
