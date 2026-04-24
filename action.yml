@@ -51,10 +51,25 @@ inputs:
 
   check-responsive:
     description: |
-      When "true", the review also walks key plan steps at a 375×667 mobile
-      viewport and flags layout regressions. Default "false" (desktop only).
+      When true, the review also walks key plan steps at a 375×667 mobile
+      viewport and flags layout regressions. Default false (desktop only).
     required: false
-    default: "false"
+    default: false
+
+  effort:
+    description: |
+      Thoroughness dial: `low` · `normal` (default) · `high`. Drives plan
+      breadth, review depth, thinking budget, run-time, and API cost together.
+        - low    — tight plan (≤3 steps), minimal cross-browser / mobile work,
+                   cheapest + fastest.
+        - normal — current behaviour: ≤6 plan steps, 2–3 highest-risk mobile
+                   re-walks, cross-browser main-screen screenshot pass.
+        - high   — broad plan (≤10 steps), every step re-walked in every extra
+                   browser, every step re-walked at mobile viewport if
+                   `check-responsive` is on, deepest thinking — slowest + most
+                   expensive.
+    required: false
+    default: normal
 
   model:
     description: |
@@ -88,6 +103,7 @@ runs:
         BODY: ${{ github.event.comment.body }}
         COMMENTER: ${{ github.event.comment.user.login }}
         PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        EFFORT: ${{ inputs.effort }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/parse_command.py"
 
     - id: app-token
@@ -196,6 +212,7 @@ runs:
         QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_PLAN_PROMPT:       ${{ steps.parse.outputs.args }}
+        QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -204,7 +221,7 @@ runs:
         prompt:            ${{ steps.load-prompt.outputs.content }}
         claude_args: |
           --model ${{ inputs.model }}
-          --max-turns 18
+          --max-turns ${{ steps.parse.outputs.effort == 'low' && '10' || steps.parse.outputs.effort == 'high' && '28' || '18' }}
           --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
 
     - name: Run Claude (edit_plan)
@@ -217,6 +234,7 @@ runs:
         QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
         QAILIFY_EDIT_INSTRUCTIONS: ${{ steps.parse.outputs.args }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+        QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -225,7 +243,7 @@ runs:
         prompt:            ${{ steps.load-prompt.outputs.content }}
         claude_args: |
           --model ${{ inputs.model }}
-          --max-turns 12
+          --max-turns ${{ steps.parse.outputs.effort == 'low' && '8' || steps.parse.outputs.effort == 'high' && '18' || '12' }}
           --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
 
     - name: Run Claude (review)
@@ -240,6 +258,7 @@ runs:
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_BROWSERS:          ${{ inputs.browsers }}
         QAILIFY_CHECK_RESPONSIVE:  ${{ inputs.check-responsive }}
+        QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -248,7 +267,7 @@ runs:
         prompt:            ${{ steps.load-prompt.outputs.content }}
         claude_args: |
           --model ${{ inputs.model }}
-          --max-turns 100
+          --max-turns ${{ steps.parse.outputs.effort == 'low' && '50' || steps.parse.outputs.effort == 'high' && '180' || '100' }}
           --mcp-config /tmp/qailify-mcp-config.json
           --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
 
