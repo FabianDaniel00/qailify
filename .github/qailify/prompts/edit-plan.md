@@ -29,7 +29,19 @@ and **edit that comment in place** — do not post a new one.
 2. **Re-read fresh context** — the diff may have changed since the plan was written:
    - `gh pr diff "$QAILIFY_PR_NUMBER"`
    - Any new PR comments since the original plan.
-   - Re-check the Linear ticket via `mcp__linear` for new comments on the ticket.
+   - Re-check the Linear ticket for new comments using Bash (the `LINEAR_API_KEY` env var holds the key):
+     ```bash
+     python3 -c "
+     import os, json, subprocess
+     identifier = '<ID>'  # e.g. FAB-5
+     q = {'query': '{ issues(filter: {identifier: {eq: \"' + identifier + '\"}}) { nodes { id comments { nodes { body createdAt } } } } }'}
+     r = subprocess.run(['curl', '-sf', '-X', 'POST', 'https://api.linear.app/graphql',
+         '-H', 'Authorization: ' + os.environ.get('LINEAR_API_KEY',''),
+         '-H', 'Content-Type: application/json', '--data', json.dumps(q)],
+         capture_output=True, text=True)
+     print(r.stdout)
+     "
+     ```
 
 3. **Apply `$QAILIFY_EDIT_INSTRUCTIONS`** to the existing plan body. Rules:
    - Preserve the `<!-- qailify:plan:v1 -->` marker as the very first line (no leading

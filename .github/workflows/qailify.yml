@@ -109,26 +109,6 @@ jobs:
           print(f"Posted status comment {comment_id}")
           PY
 
-      - name: Generate MCP config
-        env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-        run: |
-          python3 -c "
-          import os, json
-          config = {
-            'mcpServers': {
-              'linear': {
-                'command': 'npx',
-                'args': ['-y', 'mcp-server-linear'],
-                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
-              }
-            }
-          }
-          with open('/tmp/mcp-config.json', 'w') as f:
-            json.dump(config, f, indent=2)
-          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
-          "
-
       - name: Run Claude Code (plan)
         id: claude
         continue-on-error: true
@@ -137,6 +117,7 @@ jobs:
           QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token:      ${{ steps.app-token.outputs.token || github.token }}
@@ -146,8 +127,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 18
-            --mcp-config /tmp/mcp-config.json
-            --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
+            --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
 
       - name: Finalize
         if: always()
@@ -296,26 +276,6 @@ jobs:
           print(f"Posted status comment {comment_id}")
           PY
 
-      - name: Generate MCP config
-        env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-        run: |
-          python3 -c "
-          import os, json
-          config = {
-            'mcpServers': {
-              'linear': {
-                'command': 'npx',
-                'args': ['-y', 'mcp-server-linear'],
-                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
-              }
-            }
-          }
-          with open('/tmp/mcp-config.json', 'w') as f:
-            json.dump(config, f, indent=2)
-          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
-          "
-
       - name: Run Claude Code (edit_plan)
         id: claude
         continue-on-error: true
@@ -325,6 +285,7 @@ jobs:
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_EDIT_INSTRUCTIONS: ${{ needs.dispatch.outputs.args }}
           QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token:      ${{ steps.app-token.outputs.token || github.token }}
@@ -334,8 +295,7 @@ jobs:
           claude_args: |
             --model claude-sonnet-4-6
             --max-turns 12
-            --mcp-config /tmp/mcp-config.json
-            --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__linear,mcp__github"
+            --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
 
       - name: Finalize
         if: always()
@@ -543,27 +503,20 @@ jobs:
         run: npx --yes playwright@latest install --with-deps chromium
 
       - name: Generate MCP config
-        env:
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
         run: |
           python3 -c "
-          import os, json
+          import json
           config = {
             'mcpServers': {
               'playwright': {
                 'command': 'npx',
                 'args': ['-y', '@playwright/mcp@latest', '--headless', '--isolated']
-              },
-              'linear': {
-                'command': 'npx',
-                'args': ['-y', 'mcp-server-linear'],
-                'env': {'LINEAR_API_KEY': os.environ.get('LINEAR_API_KEY', '')}
               }
             }
           }
           with open('/tmp/mcp-config.json', 'w') as f:
             json.dump(config, f, indent=2)
-          print('MCP config generated (key present:', bool(os.environ.get('LINEAR_API_KEY')), ')')
+          print('MCP config generated (playwright only)')
           "
 
       - name: Run Claude Code (review)
@@ -575,6 +528,7 @@ jobs:
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_TARGET_URL:        http://localhost:3000
           QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+          LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token:      ${{ steps.app-token.outputs.token || github.token }}
@@ -585,7 +539,7 @@ jobs:
             --model claude-sonnet-4-6
             --max-turns 100
             --mcp-config /tmp/mcp-config.json
-            --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__linear,mcp__github"
+            --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
 
       - name: Finalize
         if: always()
@@ -642,6 +596,29 @@ jobs:
               if os.path.exists(report_file):
                   with open(report_file, 'r') as f:
                       body = f.read().strip()
+                  # Try to embed screenshots inline
+                  import glob
+                  gh_token = os.environ.get("GH_TOKEN", "")
+                  for png_path in sorted(glob.glob("/tmp/qailify-screenshots/step-*.png")):
+                      filename = os.path.basename(png_path)
+                      step_name = filename.replace(".png", "")
+                      try:
+                          ru = subprocess.run([
+                              "curl", "-sf", "-X", "POST",
+                              "-H", f"Authorization: token {gh_token}",
+                              "-H", "Accept: application/vnd.github+json",
+                              "-H", "Content-Type: image/png",
+                              "--data-binary", f"@{png_path}",
+                              f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
+                          ], capture_output=True, text=True, timeout=30)
+                          if ru.returncode == 0 and ru.stdout.strip():
+                              data = json.loads(ru.stdout)
+                              url = data.get("browser_download_url") or data.get("url")
+                              if url and url.startswith("https://"):
+                                  body = body.replace(f"📸 {filename}", f"![{step_name}]({url})")
+                                  print(f"Embedded {filename}: {url}")
+                      except Exception as e:
+                          print(f"Screenshot upload skipped for {filename}: {e}", file=sys.stderr)
                   if elapsed_str:
                       body += f"\n\n---\n_Generated in {elapsed_str}_"
                   if status_id:
