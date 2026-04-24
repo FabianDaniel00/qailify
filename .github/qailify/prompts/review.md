@@ -81,16 +81,17 @@ window.addEventListener('unhandledrejection', e => window.__qaErrors.push('Unhan
 After each step, run `browser_evaluate` with expression `JSON.stringify(window.__qaErrors)`
 and report any non-empty result as a warning in that step's note.
 
-For each checkbox step in the plan:
+For each step in the plan, number screenshots sequentially (step-1.png, step-2.png, …)
+across all sections, regardless of section numbering.
 
 1. Use `mcp__playwright` navigation / interaction tools to perform the **action**.
 2. Verify the **expected result** — prefer accessibility-tree snapshots over brittle
    pixel matching. Use `browser_snapshot` / `browser_evaluate` as needed.
-3. When a step **fails** or surfaces a **visual anomaly** (layout, overlap, truncation,
-   typo, etc.), capture a screenshot as evidence:
+3. After each step, capture a screenshot to document the UI state — for **all** steps,
+   not just failures. This gives a visual record of UI changes introduced by the PR:
    - Use `browser_evaluate` to get the current URL: `window.location.href`
-   - Save a screenshot via Bash using the Playwright CLI. This avoids putting image data
-     inline in the API context (which causes a fatal 400 error):
+   - Save a screenshot via Bash using the Playwright CLI (avoids inline image bytes
+     that crash the review with API error 400):
      ```bash
      mkdir -p /tmp/qailify-screenshots
      STEP_URL="<url from browser_evaluate>"
@@ -99,13 +100,12 @@ For each checkbox step in the plan:
        "$STEP_URL" "/tmp/qailify-screenshots/step-N.png" 2>/dev/null \
        && echo "screenshot saved" || echo "screenshot skipped"
      ```
-   - Note the filename (e.g. `step-1.png`) in your report — the workflow uploads them
-     as artifacts. **Do not call `browser_take_screenshot`** — it returns image bytes
-     inline and crashes the review with API error 400.
-4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note. For fails
-   and warnings, include both the relevant `browser_snapshot` excerpt and the screenshot
-   filename if one was captured.
-5. **After finishing all checkboxes in a numbered section**, call the `Bash` tool with
+   - **Do not call `browser_take_screenshot`** — it returns image bytes inline and
+     crashes the review with API error 400.
+4. Record the result as `pass` / `fail` / `warn` with a 1–3 sentence note. Include the
+   relevant `browser_snapshot` excerpt for fails and warnings. Reference the screenshot
+   as `📸 step-N.png` (no backticks — the workflow replaces this with an inline image).
+5. **After finishing all steps in a numbered section**, call the `Bash` tool with
    command `sleep 30` before starting the next section. This paces API calls to stay
    within free-tier rate limits (10k input tokens/min). Do not skip the sleep.
 
@@ -113,78 +113,54 @@ For each checkbox step in the plan:
 > targeted selector (fewer tokens). Use `browser_snapshot` when you need to inspect
 > structure or locate an element. Never call `browser_take_screenshot`.
 
-### 4. Post the report to Linear
+### 4. Save the Linear report
 
-When referencing Linear tickets in any GitHub or Linear comment, always format ticket IDs
-as Markdown links using the full `linear.app` URL found in step 2: e.g.
+When referencing Linear tickets, always format ticket IDs as Markdown links:
 `[ABC-123](https://linear.app/<workspace>/issue/ABC-123)`. Never write bare ticket IDs.
 
-Post to Linear using the Linear GraphQL API via Bash. The comment body **must** contain,
+**Do NOT POST to Linear** — write the report to `/tmp/qailify-linear-report.md` using
+the `Write` tool. The workflow's Finalize step uploads screenshots, embeds them, and
+posts to Linear after the job completes.
+
+**If a Linear ticket was found (step 2)**, write the full report. The body must contain,
 in this order:
 
 1. A header linking back to the PR: `## 🧪 QA Review — PR #<num> (<branch>)`
-2. The **full plan** (copy the original plan body verbatim, minus the HTML marker, with every `- [ ]` replaced by `- [x]` to mark all steps as reviewed).
-3. A **Results** section — a checklist matching the plan, but with each item marked:
-   - ✅ Pass — brief note
-   - ❌ Fail — what went wrong + snapshot excerpt + `📸 step-N.png` if screenshot captured
-   - ⚠️ Warning — what looks off + snapshot excerpt + `📸 step-N.png` if screenshot captured
+2. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line).
+3. A **Results** section — a checklist with each item marked `- [x]` (all reviewed):
+   - `- [x] **Step N.N** — ✅ Pass — brief note. 📸 step-N.png`
+   - `- [x] **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png`
+   - `- [x] **Step N.N** — ⚠️ Warning — what looks off + snapshot excerpt. 📸 step-N.png`
+   Include all Acceptance items too, each marked `- [x]`.
 4. A **Summary** line: `<N> passed / <M> failed / <K> warnings`.
-5. If any screenshots were saved, append:
-   ```
-   📸 **Screenshots** (fail/warn steps): [workflow artifacts](<run_url>) → Artifacts → `qailify-screenshots`
-   ```
-   Construct `<run_url>` as `https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`.
-6. A closing line referencing the PR URL and the triggering commenter.
+5. A closing line referencing the PR URL and `@<commenter>`.
 
-Post the comment using the `issue_uuid` from step 2:
+Also write the issue UUID (single line, no trailing newline) to
+`/tmp/qailify-linear-issue-uuid.txt` so Finalize can POST the comment.
 
-```bash
-python3 <<'PY'
-import os, json, subprocess
-api_key = os.environ.get("LINEAR_API_KEY", "")
-issue_uuid = "..."   # UUID from step 2
-comment_body = """..."""  # the full report markdown above
+**If no Linear ticket was found**, create an empty `/tmp/qailify-linear-report.md` — Finalize
+will skip Linear and put the full report in the PR comment instead.
 
-mutation = {"query": f"mutation {{ commentCreate(input: {{issueId: \"{issue_uuid}\", body: {json.dumps(comment_body)}}}) {{ success comment {{ id url }} }} }}"}
-r = subprocess.run(["curl", "-sf", "-X", "POST", "https://api.linear.app/graphql",
-    "-H", f"Authorization: {api_key}", "-H", "Content-Type: application/json",
-    "--data", json.dumps(mutation)], capture_output=True, text=True)
-result = json.loads(r.stdout)
-if result.get("data", {}).get("commentCreate", {}).get("success"):
-    print("comment_url:", result["data"]["commentCreate"]["comment"]["url"])
-else:
-    raise Exception(str(result))
-PY
-```
-
-**If the API call fails** (empty `LINEAR_API_KEY`, network error, unexpected response), do not stop — fall back to
-posting the full report body directly in the PR status comment (step 5 below) instead
-of the short summary. Append this line to the body:
-`_(Linear posting failed — full report posted here instead)_`
-
-### 5. Save the review summary for posting
+### 5. Save the PR comment
 
 Write the PR comment body to `/tmp/qailify-review-ref.md` using the `Write` tool.
-**Do NOT run `gh api` to patch the PR comment** — the workflow's Finalize step reads
-this file, appends the elapsed time, and posts it to the PR after the job completes.
+**Do NOT run `gh api`** — the Finalize step reads this file, embeds screenshots, and
+posts it to the PR after the job completes.
 
-**Normal case** (Linear succeeded): write the short summary to the file:
+**Normal case** (Linear ticket found): write the short summary:
 ```
 <!-- qailify:review:v1 -->
 ## 🧪 QAIlify — QA Review Complete
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
-Full report → <linear-comment-url>
-
-📸 Screenshots (if any) → [workflow artifacts](<run_url>) → `qailify-screenshots`
+Full report → [<ticket-id>](<ticket-url>)
 
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
 
-**Fallback case** (no Linear ticket linked, or Linear posting failed): write the
-full report body to the file instead of the short summary. Append:
-`_(Linear posting failed — full report posted here instead)_`
+**Fallback case** (no Linear ticket linked): write the full report body (same content
+as step 4) to the file. Screenshots will be embedded inline by the Finalize step.
 
 ### Rules
 

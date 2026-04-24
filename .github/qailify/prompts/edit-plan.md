@@ -47,6 +47,7 @@ and **edit that comment in place** — do not post a new one.
    - Preserve the `<!-- qailify:plan:v1 -->` marker as the very first line (no leading
      whitespace before it).
    - Preserve the overall structure (Pre-flight / numbered sections / Acceptance).
+   - Steps use `- **Step N.N** —` format (no checkboxes). Acceptance items are plain bullets.
    - Keep steps that weren't touched by the instructions.
    - Update, add, or remove steps as the instructions direct.
    - After any additions or removals, **renumber all steps** sequentially so they run
