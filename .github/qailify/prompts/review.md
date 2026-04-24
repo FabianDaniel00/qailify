@@ -128,7 +128,7 @@ in this order:
 1. The marker `<!-- qailify:review:v1 -->` as the very first line (the Finalize step uses
    this to find the comment and update it on re-runs instead of creating a duplicate).
 2. A header linking back to the PR: `## 🧪 QA Review — [PR #<num>](<pr_url>) (<branch>)`
-3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line).
+3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line), but **convert all step bullet items to checked checkboxes**: replace every `- **Step` with `- [x] **Step`. Acceptance items remain as plain bullets.
 4. A **Results** section — a plain bulleted list (no checkboxes), one item per step:
    - `- **Step N.N** — ✅ Pass — brief note. 📸 step-N.png`
    - `- **Step N.N** — ❌ Fail — what went wrong + snapshot excerpt. 📸 step-N.png`
