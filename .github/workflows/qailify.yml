@@ -165,7 +165,17 @@ jobs:
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
                       cost_data = json.load(f)
-                  cost_usd = cost_data.get("total_cost_usd", 0)
+                  print(f"Cost data ({type(cost_data).__name__}): {str(cost_data)[:300]}")
+                  if isinstance(cost_data, list):
+                      cost_usd = sum(item.get("cost_usd", 0) for item in cost_data if isinstance(item, dict))
+                      if not cost_usd:
+                          for item in reversed(cost_data):
+                              if isinstance(item, dict) and item.get("total_cost_usd"):
+                                  cost_usd = item["total_cost_usd"]; break
+                  elif isinstance(cost_data, dict):
+                      cost_usd = cost_data.get("total_cost_usd", 0) or cost_data.get("cost_usd", 0)
+                  else:
+                      cost_usd = 0
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
                       print(f"Cost: {cost_str}")
@@ -353,7 +363,17 @@ jobs:
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
                       cost_data = json.load(f)
-                  cost_usd = cost_data.get("total_cost_usd", 0)
+                  print(f"Cost data ({type(cost_data).__name__}): {str(cost_data)[:300]}")
+                  if isinstance(cost_data, list):
+                      cost_usd = sum(item.get("cost_usd", 0) for item in cost_data if isinstance(item, dict))
+                      if not cost_usd:
+                          for item in reversed(cost_data):
+                              if isinstance(item, dict) and item.get("total_cost_usd"):
+                                  cost_usd = item["total_cost_usd"]; break
+                  elif isinstance(cost_data, dict):
+                      cost_usd = cost_data.get("total_cost_usd", 0) or cost_data.get("cost_usd", 0)
+                  else:
+                      cost_usd = 0
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
                       print(f"Cost: {cost_str}")
@@ -594,7 +614,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, sys, time, glob, subprocess, json, tempfile
+          import os, sys, re, time, glob, subprocess, json, tempfile
 
           outcome         = os.environ.get("OUTCOME", "failure")
           status_id       = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
@@ -620,7 +640,17 @@ jobs:
               if os.path.exists(cost_file):
                   with open(cost_file) as f:
                       cost_data = json.load(f)
-                  cost_usd = cost_data.get("total_cost_usd", 0)
+                  print(f"Cost data ({type(cost_data).__name__}): {str(cost_data)[:300]}")
+                  if isinstance(cost_data, list):
+                      cost_usd = sum(item.get("cost_usd", 0) for item in cost_data if isinstance(item, dict))
+                      if not cost_usd:
+                          for item in reversed(cost_data):
+                              if isinstance(item, dict) and item.get("total_cost_usd"):
+                                  cost_usd = item["total_cost_usd"]; break
+                  elif isinstance(cost_data, dict):
+                      cost_usd = cost_data.get("total_cost_usd", 0) or cost_data.get("cost_usd", 0)
+                  else:
+                      cost_usd = 0
                   if cost_usd:
                       cost_str = f"${cost_usd:.4f}"
                       print(f"Cost: {cost_str}")
@@ -660,8 +690,7 @@ jobs:
                           "curl", "-s", "-X", "POST",
                           "-H", f"Authorization: token {gh_token}",
                           "-H", "Accept: application/vnd.github+json",
-                          "-H", "Content-Type: image/png",
-                          "--data-binary", f"@{png_path}",
+                          "-F", f"upload=@{png_path};type=image/png",
                           f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
                       ], capture_output=True, text=True, timeout=30)
                       print(f"Upload {filename}: rc={ru.returncode} resp={ru.stdout[:400]}")
@@ -687,6 +716,7 @@ jobs:
                       text = text.replace(f"📸 {filename}", f"![{step_name}]({url})")
                   return text
 
+              linear_comment_url = None
               # --- Post Linear report (edit existing or create new) ---
               linear_report_file = "/tmp/qailify-linear-report.md"
               linear_uuid_file   = "/tmp/qailify-linear-issue-uuid.txt"
@@ -722,7 +752,10 @@ jobs:
                               "--data", json.dumps(qr)],
                               capture_output=True, text=True, timeout=30)
                           qdata = json.loads(qres.stdout)
-                          for node in (qdata.get("data", {}).get("issue", {}).get("comments", {}).get("nodes", []) or []):
+                          print(f"Linear issue query (rc={qres.returncode}): {qres.stdout[:400]}")
+                          issue_data = (qdata.get("data") or {}).get("issue") or {}
+                          nodes = (issue_data.get("comments") or {}).get("nodes") or []
+                          for node in nodes:
                               body_text = node.get("body", "")
                               if ("<!-- qailify:review:v1 -->" in body_text
                                       or (f"[PR #{pr_number}]" in body_text and "🧪 QA Review" in body_text)):
@@ -743,14 +776,19 @@ jobs:
                               "--data", json.dumps(mutation)],
                               capture_output=True, text=True, timeout=30)
                           ldata = json.loads(lr.stdout)
-                          lresult = ldata.get("data", {}).get(action, {})
+                          print(f"Linear mutation ({action}, rc={lr.returncode}): {lr.stdout[:400]}")
+                          lresult = (ldata.get("data") or {}).get(action) or {}
                           if lresult.get("success"):
                               verb = "updated" if existing_comment_id else "created"
-                              print(f"Linear comment {verb}:", lresult["comment"]["url"])
+                              linear_comment_url = (lresult.get("comment") or {}).get("url")
+                              print(f"Linear comment {verb}: {linear_comment_url}")
                           else:
-                              print(f"Linear error: {lr.stdout[:300]}", file=sys.stderr)
+                              errs = (ldata.get("errors") or [])
+                              print(f"Linear {action} failed — errors: {errs}", file=sys.stderr)
+                              print(f"Full Linear response: {lr.stdout[:500]}", file=sys.stderr)
                       except Exception as e:
-                          print(f"Linear posting failed: {e}", file=sys.stderr)
+                          import traceback
+                          print(f"Linear posting failed: {e}\n{traceback.format_exc()}", file=sys.stderr)
 
               # --- Build footer ---
               footer_parts = []
@@ -765,6 +803,9 @@ jobs:
               if os.path.exists(report_file):
                   with open(report_file) as f:
                       body = embed_screenshots(f.read().strip())
+                  if linear_comment_url:
+                      # Replace the linear issue URL in the PR comment with the direct comment URL
+                      body = re.sub(r'(?<=\()https://linear\.app/[^)#\s]+(?=\))', linear_comment_url, body)
                   body += footer + artifact_note
                   if status_id:
                       patch_comment(status_id, body)
