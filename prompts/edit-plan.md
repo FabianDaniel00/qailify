@@ -7,6 +7,9 @@ Revise the existing plan comment in place.
 
 - `QAILIFY_PR_NUMBER`, `QAILIFY_COMMENTER`, `QAILIFY_STATUS_COMMENT_ID`
 - `QAILIFY_EDIT_INSTRUCTIONS` — free-form instructions (everything after `edit_plan `).
+- `QAILIFY_EFFORT` — `low` · `normal` · `high`. Caps total step count after the
+  edit: `low` ≤ 3, `normal` ≤ 6, `high` ≤ 10. If the user's instructions push
+  past the cap, keep the highest-risk steps and drop the rest.
 - `LINEAR_API_KEY`.
 
 ## Steps
@@ -31,6 +34,8 @@ Revise the existing plan comment in place.
    - Steps use `- **Step N.N** —` (no checkboxes). Acceptance items are plain bullets.
    - Keep untouched steps. Update / add / remove as instructed.
    - **Renumber sequentially** after any add/remove (no gaps like 1.1 → 1.3).
+   - Enforce the effort cap (`low` ≤ 3 · `normal` ≤ 6 · `high` ≤ 10). If over,
+     drop the lowest-risk steps silently.
    - Apply silently — no `> _edit note:_` annotations or change history.
    - Replace the final `@<author>` footer with:
      ```

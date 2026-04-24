@@ -8,6 +8,7 @@ Playwright-executable QA plan and **edit the existing status comment** with it.
 - `QAILIFY_PR_NUMBER`, `QAILIFY_COMMENTER`, `QAILIFY_STATUS_COMMENT_ID`
 - `QAILIFY_PLAN_PROMPT` — optional extra instructions from the user. If non-empty,
   apply it when choosing which steps to prioritize.
+- `QAILIFY_EFFORT` — `low` · `normal` · `high`. Controls plan breadth (see below).
 - `LINEAR_API_KEY` — for the Linear GraphQL API.
 
 ## Gather context first
@@ -39,8 +40,15 @@ empty/error states, a11y, responsive, visual regressions on touched components).
 For each step: **action** → **expected** → (where relevant) **selector / visible text**.
 Specific enough for Playwright to act on without interpretation.
 
-**At most 6 steps total across all sections.** Prioritize highest-risk checks.
-Each step one concise sentence.
+**Step budget depends on `$QAILIFY_EFFORT`:**
+- `low` — at most **3 steps** total. Only the single highest-risk scenario per
+  touched surface; skip nice-to-have edge cases.
+- `normal` (default) — at most **6 steps** total. Prioritize highest-risk checks.
+- `high` — at most **10 steps** total. Cover the happy path, the main edge cases,
+  validation, empty/error states, a11y, and any visual-regression hotspots on
+  touched components. Still prioritize — don't pad.
+
+Each step one concise sentence regardless of effort.
 
 When citing a Linear ticket, always use Markdown links:
 `[ABC-123](https://linear.app/<ws>/issue/ABC-123)`. Never bare IDs.
