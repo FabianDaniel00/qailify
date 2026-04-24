@@ -3,10 +3,6 @@
     "playwright": {
       "command": "npx",
       "args": ["-y", "@playwright/mcp@latest", "--headless", "--isolated"]
-    },
-    "linear": {
-      "command": "npx",
-      "args": ["-y", "mcp-server-linear"]
     }
   }
 }

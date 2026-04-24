@@ -211,6 +211,8 @@ Expected Linear report: **1 pass, 4+ fails/warns**, with screenshots for:
 - The unreadable white-on-yellow "high" chip.
 - A before/after of clicking the chip (showing nothing changed).
 - The typo `Priorty` in the title attribute / hover tooltip.
+- A console-error warning from the `cyclePriority` handler — the bot's page hook
+  catches `console.error` calls and surfaces them in the step notes.
 
 Re-request the review after fixing any issue locally, pushing, and commenting
 `@qailify review` again.

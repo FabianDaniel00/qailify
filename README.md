@@ -1,79 +1,102 @@
 # QAIlify
 
-Automated QA review for GitHub pull requests, powered by [Claude Code](https://code.claude.com/)
+Automated QA review for GitHub pull requests — powered by [Claude Code](https://code.claude.com/) +
+[Playwright MCP](https://github.com/microsoft/playwright-mcp) + Linear.
 
-- [Playwright MCP](https://github.com/microsoft/playwright-mcp) + Linear.
-
-Tag `@qailify` on a PR, and the bot will plan and execute an end-to-end QA review of
-your changes: it reads the PR diff, the linked Linear ticket, and the discussion so
-far; drafts a step-by-step QA plan; then drives a real browser through that plan and
-posts the results — screenshots included — back to Linear.
+Tag `@qailify` on a PR and the bot reads the diff, the linked Linear ticket, and
+the discussion; drafts a step-by-step QA plan; drives a real browser through
+that plan; and posts the results — screenshots included — back to Linear and the PR.
 
 ## The flow
 
 ```text
-1. Open a PR. Linear auto-links the ticket it's associated with.
+1. Open a PR. Linear auto-links the ticket.
 2. Comment:  @qailify plan
-   → the bot posts a QA plan as a PR comment, mentions you.
-3. Refine if needed (two options):
-     • Edit the plan comment directly.
-     • Or:  @qailify edit_plan tighten the keyboard-nav checks
-       → the bot revises its own comment, mentions the asker.
-4. When happy:  @qailify review
-   → the bot spins up a Playwright browser against the app,
-     runs every check, captures screenshots of anomalies,
-     posts the full report on the linked Linear issue,
-     and drops a short reference comment back on the PR.
-5. Push a fix, re-run  @qailify review  — repeat until green.
+   → bot posts a QA plan as a PR comment.
+3. Refine:   edit the comment directly, OR
+             @qailify edit_plan tighten the keyboard checks
+4. Execute:  @qailify review
+   → headless Chromium walks the plan, takes screenshots on anomalies,
+     posts the full report on the Linear issue + a short ref on the PR.
+5. Push a fix, re-run @qailify review. Repeat until green.
 ```
 
-## Model
+## Use it in your repo
 
-All three commands run on **`claude-sonnet-4-6` with extended thinking**. The model
-is pinned in [`.github/workflows/qailify.yml`](.github/workflows/qailify.yml).
+QAIlify ships as a reusable GitHub Action. Add this workflow to any repo:
+
+```yaml
+# .github/workflows/qailify.yml
+name: QAIlify
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  qailify:
+    if: github.event.issue.pull_request != null && startsWith(github.event.comment.body, '@qailify')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: FabianDaniel00/qailify@v1
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
+          start-app-cmd:     ${{ secrets.START_APP_CMD }}
+          # Optional — brand comments as your own GitHub App instead of github-actions[bot]:
+          # app-id:          ${{ secrets.QAILIFY_APP_ID }}
+          # app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
+```
+
+Add **three secrets** to the consuming repo:
+
+| Secret              | Required | What it does                                                          |
+| ------------------- | :------: | --------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY` |    ✅    | Drives the Claude model.                                              |
+| `LINEAR_API_KEY`    |          | Posts the full QA report on the linked Linear issue. Optional.        |
+| `START_APP_CMD`     |          | Shell command that boots your app. Optional — pass inline if not secret. |
+
+See the full input list in [`action.yml`](action.yml).
 
 ## Repo layout
 
 ```
 .
-├── .github/
-│   ├── workflows/qailify.yml        # dispatcher + plan/edit_plan/review jobs
-│   └── qailify/
-│       ├── mcp-config.json          # Playwright + Linear MCP servers
-│       └── prompts/
-│           ├── plan.md              # instructions for  @qailify plan
-│           ├── edit-plan.md         # instructions for  @qailify edit_plan
-│           └── review.md            # instructions for  @qailify review
-├── sample-app/                      # Next.js Todo demo the bot QAs in CI
-├── demo/
-│   ├── clean-feature/               # diff for the "✅ all green" demo PR
-│   └── buggy-feature/               # diff for the "❌ find the bugs" demo PR
+├── action.yml                          # composite action entry point
 ├── scripts/
-│   └── setup-demo-branches.sh       # creates demo/clean-feature + demo/buggy-feature
+│   ├── common.py                       # shared helpers (cost, elapsed, gh)
+│   ├── parse_command.py                # parses "@qailify <cmd> <args>"
+│   ├── post_status.py                  # "working on it" comment
+│   ├── upload_screenshots.py           # Linear CDN upload + git-branch fallback
+│   ├── finalize.py                     # unified finalize for all 3 commands
+│   └── setup-demo-branches.sh          # materializes the two demo PR branches
+├── prompts/                            # what the model is told to do
+│   ├── plan.md
+│   ├── edit-plan.md
+│   └── review.md
+├── mcp-config.json                     # Playwright MCP server
+├── sample-app/                         # tiny Next.js app the bot QAs in CI
+├── demo/
+│   ├── clean-feature/                  # diff for the "✅ all green" demo PR
+│   └── buggy-feature/                  # diff for the "❌ find the bugs" demo PR
+├── .github/workflows/qailify.yml       # this repo dogfoods its own action
 └── docs/
-    ├── SETUP.md                     # secrets, Linear config, GitHub app install
-    ├── USAGE.md                     # command reference + expected artifacts
-    └── DEMO.md                      # how to run the two demo PRs end-to-end
+    ├── SETUP.md                        # secrets, Linear config, GitHub app install
+    ├── USAGE.md                        # command reference
+    └── DEMO.md                         # how to run the two demo PRs end-to-end
 ```
 
-## Quick start
+## Model
 
-1. **Install**: follow [docs/SETUP.md](docs/SETUP.md) to install the Claude GitHub app
-   and set the `ANTHROPIC_API_KEY` + `LINEAR_API_KEY` secrets.
-2. **Kick the tires**: run `scripts/setup-demo-branches.sh` and open the two resulting
-   PRs (`demo/clean-feature`, `demo/buggy-feature`). Walk through the flow in
-   [docs/DEMO.md](docs/DEMO.md).
-3. **Adapt to your project**: fork `.github/workflows/qailify.yml` and replace the
-   sample-app boot step with however your real app starts — either a local `npm start`
-   or a `wait-on` against a preview-deployment URL.
+All three commands run on **`claude-sonnet-4-6` with extended thinking**. Override
+via the `model` input on the action.
 
-See [docs/USAGE.md](docs/USAGE.md) for the command reference and expected output
-shapes.
+## Quick start (this repo)
 
-## Status
-
-Early scaffolding — the three prompts and the workflow are wired up end-to-end, but
-the bot has not been battle-tested yet. Expect to iterate on the prompts as you learn
-what your team's reviewers care about. MCP package names and the Linear MCP in
-particular may move; `mcp-config.json` is one line away from pointing at a different
-server.
+1. Follow [docs/SETUP.md](docs/SETUP.md) to add secrets + (optionally) the GitHub App.
+2. `scripts/setup-demo-branches.sh` to push the two demo branches.
+3. Open PRs and walk through [docs/DEMO.md](docs/DEMO.md).

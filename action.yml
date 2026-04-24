@@ -1,0 +1,210 @@
+name: QAIlify
+description: Automated QA review for PRs — drives a real browser through a plan, posts results to Linear.
+branding:
+  icon: check-circle
+  color: purple
+
+inputs:
+  anthropic-api-key:
+    description: Anthropic API key (required).
+    required: true
+  linear-api-key:
+    description: Linear personal API key. Optional — without it, the full report lands on the PR instead of the linked Linear ticket.
+    required: false
+    default: ""
+  start-app-cmd:
+    description: Shell command that boots the app under test (review only). Runs in the PR checkout. Example "cd sample-app && npm ci && npm run build && npm run start -- -p 3000".
+    required: false
+    default: ""
+  wait-url:
+    description: URL that must become reachable before the review starts.
+    required: false
+    default: http://localhost:3000
+  app-id:
+    description: Optional QAIlify GitHub App ID. When provided with app-private-key, comments post under that app identity; otherwise github-actions[bot] is used.
+    required: false
+    default: ""
+  app-private-key:
+    description: Optional GitHub App private key (the full .pem contents).
+    required: false
+    default: ""
+  model:
+    description: Claude model to use. Defaults to claude-sonnet-4-6.
+    required: false
+    default: claude-sonnet-4-6
+
+runs:
+  using: composite
+  steps:
+    - id: parse
+      shell: bash
+      env:
+        BODY: ${{ github.event.comment.body }}
+        COMMENTER: ${{ github.event.comment.user.login }}
+        PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/parse_command.py"
+
+    - id: app-token
+      if: steps.parse.outputs.command != 'none' && inputs.app-id != '' && inputs.app-private-key != ''
+      uses: actions/create-github-app-token@v1
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+
+    - name: Post status comment
+      if: steps.parse.outputs.command != 'none'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        COMMAND: ${{ steps.parse.outputs.command }}
+        PR_NUMBER: ${{ steps.parse.outputs.pr_number }}
+        COMMENTER: ${{ steps.parse.outputs.commenter }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/post_status.py"
+
+    # --- review-only: checkout PR code, boot the app, install playwright ---
+    - name: Checkout PR head (review)
+      if: steps.parse.outputs.command == 'review'
+      uses: actions/checkout@v4
+      with:
+        ref: refs/pull/${{ steps.parse.outputs.pr_number }}/head
+
+    - name: Setup Node (review)
+      if: steps.parse.outputs.command == 'review'
+      uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+
+    - name: Start app under test (review)
+      if: steps.parse.outputs.command == 'review' && inputs.start-app-cmd != ''
+      shell: bash
+      run: |
+        set -e
+        bash -c "${{ inputs.start-app-cmd }}" >/tmp/qailify-app.log 2>&1 &
+        echo $! > /tmp/qailify-app.pid
+        npx --yes wait-on "${{ inputs.wait-url }}" --timeout 300000
+
+    - name: Cache Playwright browsers (review)
+      if: steps.parse.outputs.command == 'review'
+      id: playwright-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-chromium-${{ runner.os }}
+
+    - name: Install Playwright Chromium (review)
+      if: steps.parse.outputs.command == 'review' && steps.playwright-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: npx --yes playwright@latest install --with-deps chromium
+
+    - name: Generate MCP config (review)
+      if: steps.parse.outputs.command == 'review'
+      shell: bash
+      run: cp "$GITHUB_ACTION_PATH/mcp-config.json" /tmp/qailify-mcp-config.json
+
+    # --- Claude invocations (only one runs per trigger) ---
+    - name: Run Claude (plan)
+      id: claude_plan
+      if: steps.parse.outputs.command == 'plan'
+      continue-on-error: true
+      uses: anthropics/claude-code-action@v1
+      env:
+        QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+        QAILIFY_PLAN_PROMPT:       ${{ steps.parse.outputs.args }}
+        LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
+      with:
+        anthropic_api_key: ${{ inputs.anthropic-api-key }}
+        github_token:      ${{ steps.app-token.outputs.token || github.token }}
+        trigger_phrase:    "@qailify"
+        prompt: "@${{ github.action_path }}/prompts/plan.md"
+        claude_args: |
+          --model ${{ inputs.model }}
+          --max-turns 18
+          --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
+
+    - name: Run Claude (edit_plan)
+      id: claude_edit
+      if: steps.parse.outputs.command == 'edit_plan'
+      continue-on-error: true
+      uses: anthropics/claude-code-action@v1
+      env:
+        QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_EDIT_INSTRUCTIONS: ${{ steps.parse.outputs.args }}
+        QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+        LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
+      with:
+        anthropic_api_key: ${{ inputs.anthropic-api-key }}
+        github_token:      ${{ steps.app-token.outputs.token || github.token }}
+        trigger_phrase:    "@qailify"
+        prompt: "@${{ github.action_path }}/prompts/edit-plan.md"
+        claude_args: |
+          --model ${{ inputs.model }}
+          --max-turns 12
+          --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
+
+    - name: Run Claude (review)
+      id: claude_review
+      if: steps.parse.outputs.command == 'review'
+      continue-on-error: true
+      uses: anthropics/claude-code-action@v1
+      env:
+        QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TARGET_URL:        ${{ inputs.wait-url }}
+        QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+        LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
+      with:
+        anthropic_api_key: ${{ inputs.anthropic-api-key }}
+        github_token:      ${{ steps.app-token.outputs.token || github.token }}
+        trigger_phrase:    "@qailify"
+        prompt: "@${{ github.action_path }}/prompts/review.md"
+        claude_args: |
+          --model ${{ inputs.model }}
+          --max-turns 100
+          --mcp-config /tmp/qailify-mcp-config.json
+          --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
+
+    - name: Finalize
+      if: always() && steps.parse.outputs.command != 'none'
+      shell: bash
+      env:
+        GH_TOKEN:           ${{ steps.app-token.outputs.token || github.token }}
+        GITHUB_TOKEN_WRITE: ${{ github.token }}
+        LINEAR_API_KEY:     ${{ inputs.linear-api-key }}
+        COMMAND:            ${{ steps.parse.outputs.command }}
+        COMMENTER:          ${{ steps.parse.outputs.commenter }}
+        PR_NUMBER:          ${{ steps.parse.outputs.pr_number }}
+        OUTCOME: >-
+          ${{
+            (steps.parse.outputs.command == 'plan'      && steps.claude_plan.outcome)   ||
+            (steps.parse.outputs.command == 'edit_plan' && steps.claude_edit.outcome)   ||
+            (steps.parse.outputs.command == 'review'    && steps.claude_review.outcome) ||
+            'failure'
+          }}
+        CLAUDE_OUTPUT: >-
+          ${{
+            (steps.parse.outputs.command == 'plan'      && steps.claude_plan.outputs.output)   ||
+            (steps.parse.outputs.command == 'edit_plan' && steps.claude_edit.outputs.output)   ||
+            (steps.parse.outputs.command == 'review'    && steps.claude_review.outputs.output) ||
+            ''
+          }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/finalize.py"
+
+    - name: Upload QA screenshots (review)
+      if: always() && steps.parse.outputs.command == 'review'
+      uses: actions/upload-artifact@v4
+      with:
+        name: qailify-screenshots
+        path: /tmp/qailify-screenshots/
+        if-no-files-found: ignore
+        retention-days: 14
+
+    - name: Stop app under test
+      if: always() && steps.parse.outputs.command == 'review'
+      shell: bash
+      run: |
+        [ -f /tmp/qailify-app.pid ] && kill "$(cat /tmp/qailify-app.pid)" 2>/dev/null || true
+        echo "--- app log (last 200 lines) ---"
+        tail -n 200 /tmp/qailify-app.log 2>/dev/null || true
