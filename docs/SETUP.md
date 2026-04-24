@@ -25,7 +25,22 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
           start-app-cmd:     ${{ secrets.START_APP_CMD }}
+          app-url:           http://localhost:3000
 ```
+
+## Action inputs — full reference
+
+| Input              | Required | Default                 | What it does                                                                                                                                                                                |
+| ------------------ | :------: | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `anthropic-api-key` |   ✅     | —                       | Anthropic API key. Drives the Claude model.                                                                                                                                                 |
+| `linear-api-key`   |          | `""`                    | Linear personal API key. Without it, the full QA report lands inline on the PR instead of the linked Linear ticket.                                                                          |
+| `start-app-cmd`    |          | `""`                    | Shell command that boots the app under test before `@qailify review`. Runs in the PR root. Example: `cd sample-app && npm ci && npm run build && npm run start -- -p 3000`. Plan/edit_plan don't need it. |
+| `app-url`          |          | `http://localhost:3000` | URL that must become reachable before the review starts. Point it at `localhost` after `start-app-cmd` binds a port, or at a preview-deployment URL if you leave `start-app-cmd` empty.       |
+| `browsers`         |          | `chromium`              | Comma-separated list of Playwright browsers to exercise. Valid values: `chromium`, `firefox`, `webkit`. The first entry is the MCP primary (full plan runs there); extras get a cross-browser visual check. |
+| `check-responsive` |          | `"false"`               | When `"true"`, the review also walks key plan steps at 375×667 mobile viewport and flags layout regressions.                                                                                  |
+| `model`            |          | `claude-sonnet-4-6`     | Claude model ID. QAIlify was tuned on Sonnet 4.6 with extended thinking.                                                                                                                     |
+| `app-id`           |          | `""`                    | Optional numeric GitHub App ID. When set with `app-private-key`, comments post under that App's identity; otherwise they post as `github-actions[bot]`.                                       |
+| `app-private-key`  |          | `""`                    | Optional `.pem` contents of the GitHub App private key.                                                                                                                                      |
 
 ## 2. Add secrets
 

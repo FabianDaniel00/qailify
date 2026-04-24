@@ -28,6 +28,8 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
           start-app-cmd:     "cd sample-app && npm ci && npm run build && npm run start -- -p 3000"
-          wait-url:          http://localhost:3000
+          app-url:           http://localhost:3000
+          browsers:          chromium,firefox
+          check-responsive:  "true"
           app-id:            ${{ secrets.QAILIFY_APP_ID }}
           app-private-key:   ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}

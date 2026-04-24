@@ -8,6 +8,11 @@ embeds screenshots after the job completes.
 ## Env
 
 - `QAILIFY_PR_NUMBER`, `QAILIFY_COMMENTER`, `QAILIFY_TARGET_URL`, `QAILIFY_STATUS_COMMENT_ID`
+- `QAILIFY_BROWSERS` — comma-separated list of Playwright browsers to exercise.
+  The first entry is the MCP primary (already running); extras require a CLI
+  cross-browser pass at the end (see §3.6). Default: `chromium`.
+- `QAILIFY_CHECK_RESPONSIVE` — `"true"` means also do a mobile-viewport pass
+  (375×667). `"false"` means desktop only. Default: `"false"`.
 - `LINEAR_API_KEY`
 - `mcp__playwright` browser tools, `gh` CLI.
 
@@ -96,6 +101,35 @@ Determinism: retry once before marking `fail` for flake-prone interactions.
 Safety: if the plan asks for destructive actions against non-localhost data,
 mark those steps `skipped` with a note.
 
+### 3.5 Responsive pass (if `$QAILIFY_CHECK_RESPONSIVE` = "true")
+
+After finishing the desktop plan, walk the 2–3 highest-risk plan steps again at
+mobile viewport. Resize via `browser_resize` (width 375, height 667) before
+redoing the action. Capture a screenshot whenever layout differs from desktop
+or anything overflows/wraps unexpectedly. Report each as its own Results line
+labelled `Step N.N (mobile)`.
+
+Skip this whole section if the env var is `"false"`, unset, or missing.
+
+### 3.6 Cross-browser pass (if `$QAILIFY_BROWSERS` lists more than one)
+
+Skip this section if only one browser is listed (the default).
+
+For every browser after the first (`IFS=',' read -r -a LIST <<< "$QAILIFY_BROWSERS"`,
+then iterate `LIST[1..]`), grab a screenshot of the main screen in that browser
+via the Playwright CLI:
+
+```bash
+npx --yes playwright@latest screenshot --browser firefox \
+  --wait-for-timeout 2000 \
+  "$QAILIFY_TARGET_URL" "/tmp/qailify-screenshots/step-<N>-<browser>.png" 2>/dev/null
+```
+
+Name screenshots `step-<N>-<browser>.png` where `<N>` continues the same flat
+index, `<browser>` is `firefox` / `webkit`. Report one Results line per browser
+as `Step N.N (<browser>)`. Flag obvious rendering differences; skip the same
+a11y / interaction checks you already did in the primary browser.
+
 ## 4. Save the Linear report
 
 Always format Linear ticket IDs as Markdown links:
@@ -141,10 +175,15 @@ Write to `/tmp/qailify-review-ref.md`. Do NOT `gh api`.
 
 **Summary:** <N> passed / <M> failed / <K> warnings.
 
-Full report → [<ticket-id> QA review](<ticket-url>)
+Full report → [QA review on Linear](<ticket-url>)
 
 @<commenter> — ping me again with `@qailify review` after you push fixes.
 ```
+
+> **Important:** the link label above is plain text `QA review on Linear` —
+> do NOT nest another Markdown link inside it (e.g. do not write
+> `[[FAB-5](url1) QA review](url2)`). GitHub won't render nested links and the
+> whole line will appear as raw text.
 
 **Fallback** (no Linear): write the same full body as §4 (with the marker on line 1).
 
