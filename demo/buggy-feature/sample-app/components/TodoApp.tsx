@@ -80,6 +80,19 @@ export default function TodoApp() {
     if (ready) save(todos);
   }, [todos, ready]);
 
+  // BUG (intentional): dev-time self-check left in production. Fires a
+  // console.error on every mount because `nextPriorityBROKEN` is broken —
+  // ensures the bug surfaces even without interacting with the priority chip.
+  useEffect(() => {
+    const got = nextPriorityBROKEN('normal');
+    if (got !== 'high') {
+      console.error(
+        '[TodoApp] self-check failed: nextPriorityBROKEN("normal") should be "high"',
+        { got }
+      );
+    }
+  }, []);
+
   const add = (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();

@@ -35,10 +35,22 @@ Playwright-executable QA plan and **edit the existing status comment** with it.
 
 Derive checks from the **diff + Linear spec + PR discussion** — not generic QA
 checklists. Cover the happy path + edge cases implied by the diff (validation,
-empty/error states, a11y, responsive, visual regressions on touched components).
+empty/error states, a11y, responsive, visual regressions on touched UI surfaces).
+
+**Every interactive element touched by the diff must have a step that actually
+interacts with it** (click, type, submit, keypress, drag, hover) — not just a
+visual/snapshot check. Whenever the diff adds or modifies a button, link, form
+control, keyboard shortcut, or any element wired to user input (regardless of
+framework, language, or attribute names), the plan must include a step that
+triggers it end-to-end and verifies the resulting state change. Runtime errors,
+missing state updates, and wrong computed values only surface when the code
+path actually runs — static inspection won't catch them.
 
 For each step: **action** → **expected** → (where relevant) **selector / visible text**.
-Specific enough for Playwright to act on without interpretation.
+Phrase the action as a concrete verb Playwright can execute ("Click the
+**Priority** chip on the first todo"), not a passive verification
+("Verify priority cycling works"). Specific enough for Playwright to act on
+without interpretation.
 
 **Step budget depends on `$QAILIFY_EFFORT`:**
 - `low` — at most **3 steps** total. Only the single highest-risk scenario per
@@ -99,7 +111,7 @@ _PR #<num> · linked ticket(s): [ABC-123](https://linear.app/…/ABC-123) or "no
 ### Acceptance
 - All steps above pass.
 - No unexpected console errors.
-- No visual regressions on touched components.
+- No visual regressions on touched UI surfaces.
 
 ---
 @<PR author login> — plan ready. Edit this comment directly, or run `@qailify edit_plan <your changes>` to have me revise it. When you're happy, run `@qailify review` to execute.
