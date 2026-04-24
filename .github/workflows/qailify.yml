@@ -718,12 +718,15 @@ jobs:
                               asset_url = upload_info.get("assetUrl")
                               headers = upload_info.get("headers") or []
                               if upload_url and asset_url:
-                                  header_args = []
+                                  # GCS pre-signed URL was signed with content-type: image/png
+                                  # (we passed contentType: "image/png" in the mutation).
+                                  # We must send that header or GCS returns MalformedSecurityHeader.
+                                  # Add it first so any same-key header from `headers` overrides it.
+                                  header_args = ["-H", "Content-Type: image/png"]
                                   for h in headers:
-                                      header_args += ["-H", f"{h['key']}: {h['value']}"]
-                                  # Use --upload-file (not --data-binary) for PUT: curl won't
-                                  # inject a Content-Type: application/x-www-form-urlencoded
-                                  # header that would break the pre-signed URL signature.
+                                      if h.get("key", "").lower() != "content-type":
+                                          header_args += ["-H", f"{h['key']}: {h['value']}"]
+                                  print(f"GCS PUT headers for {filename}: {headers}")
                                   ur = subprocess.run([
                                       "curl", "-s", "-X", "PUT",
                                       *header_args,
