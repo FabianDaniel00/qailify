@@ -33,6 +33,7 @@ def elapsed_str() -> str:
 def cost_str() -> str:
     runner_temp = os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp")
     path = os.path.join(runner_temp, "claude-execution-output.json")
+    print(f"Cost file: {path} (exists: {os.path.exists(path)})")
     if not os.path.exists(path):
         return ""
     try:
@@ -41,6 +42,7 @@ def cost_str() -> str:
     except Exception as e:
         print(f"cost-file read failed: {e}", file=sys.stderr)
         return ""
+    print(f"Cost data ({type(data).__name__}): {str(data)[:200]}")
     cost = 0.0
     if isinstance(data, list):
         cost = sum(i.get("cost_usd", 0) for i in data if isinstance(i, dict))
@@ -51,7 +53,10 @@ def cost_str() -> str:
                     break
     elif isinstance(data, dict):
         cost = data.get("total_cost_usd") or data.get("cost_usd") or 0
-    return f"${cost:.4f}" if cost else ""
+    out = f"${cost:.4f}" if cost else ""
+    if out:
+        print(f"Cost: {out}")
+    return out
 
 
 def footer_block() -> str:
