@@ -117,6 +117,7 @@ jobs:
           QAILIFY_PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
           QAILIFY_COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
           QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
+          QAILIFY_PLAN_PROMPT:       ${{ needs.dispatch.outputs.args }}
           LINEAR_API_KEY:            ${{ secrets.LINEAR_API_KEY }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -604,13 +605,14 @@ jobs:
       - name: Finalize
         if: always()
         env:
-          GH_TOKEN:        ${{ steps.app-token.outputs.token || github.token }}
-          LINEAR_API_KEY:  ${{ secrets.LINEAR_API_KEY }}
-          PR_NUMBER:       ${{ needs.dispatch.outputs.pr_number }}
-          COMMENTER:       ${{ needs.dispatch.outputs.commenter }}
-          COMMAND:         review
-          OUTCOME:         ${{ steps.claude.outcome }}
-          CLAUDE_OUTPUT:   ${{ steps.claude.outputs.output }}
+          GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
+          GITHUB_TOKEN_WRITE: ${{ github.token }}
+          LINEAR_API_KEY:    ${{ secrets.LINEAR_API_KEY }}
+          PR_NUMBER:         ${{ needs.dispatch.outputs.pr_number }}
+          COMMENTER:         ${{ needs.dispatch.outputs.commenter }}
+          COMMAND:           review
+          OUTCOME:           ${{ steps.claude.outcome }}
+          CLAUDE_OUTPUT:     ${{ steps.claude.outputs.output }}
         run: |
           set -euo pipefail
           python3 <<'PY'
@@ -624,6 +626,7 @@ jobs:
           run_id          = os.environ["GITHUB_RUN_ID"]
           command         = os.environ["COMMAND"]
           gh_token        = os.environ.get("GH_TOKEN", "")
+          git_token       = os.environ.get("GITHUB_TOKEN_WRITE", "") or gh_token
           linear_api_key  = os.environ.get("LINEAR_API_KEY", "")
           run_url         = f"https://github.com/{repo}/actions/runs/{run_id}"
           start_raw       = os.environ.get("QAILIFY_START_TIME", "")
@@ -688,7 +691,7 @@ jobs:
               if all_screenshots:
                   assets_branch = "qailify-screenshots"
                   assets_dir = tempfile.mkdtemp(prefix="qailify-assets-")
-                  repo_url = f"https://x-access-token:{gh_token}@github.com/{repo}.git"
+                  repo_url = f"https://x-access-token:{git_token}@github.com/{repo}.git"
                   try:
                       clone = subprocess.run(
                           ["git", "clone", "--depth=1", "--branch", assets_branch,

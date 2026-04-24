@@ -138,7 +138,11 @@ in this order:
 1. The marker `<!-- qailify:review:v1 -->` as the very first line (the Finalize step uses
    this to find the comment and update it on re-runs instead of creating a duplicate).
 2. A header linking back to the PR: `## 🧪 QA Review — [PR #<num>](<pr_url>) (<branch>)`
-3. The **full plan** (copy the original plan body verbatim, minus the `<!-- qailify:plan:v1 -->` marker line), with checkbox conversions:
+3. The **full plan** (copy the original plan body verbatim, stripping the following before copying):
+   - The `<!-- qailify:plan:v1 -->` marker line.
+   - The trailing footer block: everything from the final `---` divider followed by an `@<login>` mention line (the "plan ready" sign-off) through to the end — including the subsequent `---\n_Generated in …_` line appended by the workflow.
+
+   Apply checkbox conversions to the copied text:
    - Every `- **Step` → `- [x] **Step` (always checked — indicates the step was reviewed).
    - Every Acceptance bullet (`- <text>` under the `### Acceptance` heading) → `- [x] <text>` if the criterion was met, `- [ ] <text>` if not. Judge each criterion against your observed results (e.g. "No unexpected console errors" is checked only if `window.__qaErrors` stayed empty across all steps).
 4. A **Results** section — a plain bulleted list (no checkboxes), one item per step:

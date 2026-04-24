@@ -10,6 +10,10 @@ Use `gh` via Bash to gather context **before** writing the plan.
 
 PR number is in the env var `QAILIFY_PR_NUMBER`. The user who triggered this is `QAILIFY_COMMENTER`.
 
+If the env var `QAILIFY_PLAN_PROMPT` is non-empty, treat it as additional instructions from
+the user about what to focus on or include in the plan. Apply those instructions when deciding
+which steps and edge cases to prioritize. If it is empty, generate the plan as normal.
+
 1. **PR metadata** — run:
    - `gh pr view "$QAILIFY_PR_NUMBER" --json title,body,author,headRefName,baseRefName,url,labels`
    - `gh pr diff "$QAILIFY_PR_NUMBER" | head -300` — read the diff (first 300 lines); identify which files/features changed.
