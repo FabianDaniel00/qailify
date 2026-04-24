@@ -70,8 +70,8 @@ if (!window.__qaErrorsPatched) {
 
 For each plan step:
 
-1. **Physically perform the action** via `mcp__playwright` — click, type, navigate as the step requires. Do not substitute a snapshot-only observation when the step calls for a UI interaction.
-2. **Drain errors:** call `browser_evaluate` → `JSON.stringify(window.__qaErrors.splice(0))`. If non-empty: add `  - **Console:** <verbatim errors>` under the step's Results line and bump it to at least ⚠️ Warning (❌ Fail if fatal). Never omit or summarise actual errors. Pre-existing browser-native noise (e.g. a `favicon.ico` 404 present before the diff) may stay as Warning annotated `(pre-existing)`.
+1. **Physically perform the action** via `mcp__playwright` — if the step mentions any interactive element (button, link, form control, chip, shortcut, draggable, etc.), you MUST call the matching interaction tool (`browser_click` / `browser_type` / `browser_press_key` / `browser_select_option` / `browser_drag`, etc.). A `browser_snapshot` alone is NEVER sufficient for an interactive step — the interaction is what runs the code path under test.
+2. **Drain errors:** call `browser_evaluate` → `JSON.stringify(window.__qaErrors.splice(0))`. Record **every** entry verbatim as `  - **Console:** <verbatim errors>` under the step's Results line and bump it to at least ⚠️ Warning (❌ Fail if fatal). Do NOT filter, summarise, or classify entries as "expected" because they originate in the app's source — a `console.error` call in the diff is a bug signal, not an accepted log. The only permitted exception is pre-existing browser-native noise unrelated to the diff (e.g. `favicon.ico` 404, extension warnings); annotate those `(pre-existing)` and keep them as Warning.
 3. **Verify** expected result via `browser_snapshot` or targeted `browser_evaluate`.
 4. **Screenshot** only when it adds signal: UI changed per PR diff, or anomaly observed. Use `browser_take_screenshot` (saves to `/tmp/qailify-screenshots/`), rename newest to `step-N.png` (flat index across all sections):
    ```bash
@@ -133,7 +133,7 @@ Body order:
 5. `---` then `### ✅ Acceptance` — one bullet per item from the plan's original `### Acceptance` block, judged:
    - `- **<criterion>** — ✅ Met — <1-sentence evidence>.`
    - `- **<criterion>** — ❌ Not met — <evidence + failing step>.`
-   Evaluate "No unexpected console errors" from the `**Console:**` sub-bullets in §4 item 4.
+   "No unexpected console errors" is **❌ Not met** whenever any Results bullet has a `**Console:**` sub-bullet that is not annotated `(pre-existing)`. Application-level `console.error`/`Error`/`Unhandled` entries always count as unexpected regardless of whether the call appears in the diff — cite the offending Step N.N.
 6. `---` then `### 📊 Summary` then `**<N> passed / <M> failed / <K> warnings**`
 7. `---` then `Reviewed from [PR #<num>](<pr_url>) · @<commenter> — ping me again with \`@qailify review\` after you push fixes.`
 
@@ -167,5 +167,6 @@ Full report → [QA review on Linear](<ticket-url>)
 
 - Read-only — no commits, no PR edits.
 - Failing/warning steps need a `browser_snapshot` excerpt AND a screenshot.
-- `**Console:**` sub-bullet: MCP steps only, non-empty errors only — never pad with `none` or `n/a`.
+- `**Console:**` sub-bullet: MCP steps only, non-empty errors only — never pad with `none` or `n/a`, never drop entries because they look intentional.
+- Interactive plan steps (click / type / submit / drag / keypress) require a real matching `browser_*` tool call — snapshots don't execute the code path and won't surface runtime `console.error` from the diff.
 - Every report must include `### ✅ Acceptance` and `### 📊 Summary`, each after a `---`.
