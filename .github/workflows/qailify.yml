@@ -453,7 +453,7 @@ jobs:
     if: needs.dispatch.outputs.command == 'review'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
       issues: write
       id-token: write
@@ -614,7 +614,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 <<'PY'
-          import os, sys, re, time, glob, subprocess, json, tempfile
+          import os, sys, re, time, glob, subprocess, json, tempfile, shutil
 
           outcome         = os.environ.get("OUTCOME", "failure")
           status_id       = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
@@ -680,31 +680,72 @@ jobs:
                   raise subprocess.CalledProcessError(r.returncode, r.args)
 
           if outcome == "success":
-              # --- Upload screenshots to GitHub, build URL map ---
+              # --- Push screenshots to orphan `qailify-screenshots` branch, build URL map ---
+              # GitHub has no public API to upload issue attachments, so we commit PNGs
+              # to a dedicated branch and reference them via raw.githubusercontent.com.
               screenshot_urls = {}
               all_screenshots = sorted(glob.glob("/tmp/qailify-screenshots/step-*.png"))
-              for png_path in all_screenshots:
-                  filename = os.path.basename(png_path)
+              if all_screenshots:
+                  assets_branch = "qailify-screenshots"
+                  assets_dir = tempfile.mkdtemp(prefix="qailify-assets-")
+                  repo_url = f"https://x-access-token:{gh_token}@github.com/{repo}.git"
                   try:
-                      ru = subprocess.run([
-                          "curl", "-s", "-X", "POST",
-                          "-H", f"Authorization: token {gh_token}",
-                          "-H", "Accept: application/vnd.github+json",
-                          "-F", f"upload=@{png_path};type=image/png",
-                          f"https://uploads.github.com/repos/{repo}/issues/{pr_number}/assets?name={filename}"
-                      ], capture_output=True, text=True, timeout=30)
-                      print(f"Upload {filename}: rc={ru.returncode} resp={ru.stdout[:400]}")
-                      if ru.returncode == 0 and ru.stdout.strip():
-                          data = json.loads(ru.stdout)
-                          if isinstance(data, dict) and data.get("message"):
-                              print(f"Upload {filename} API error: {data['message'][:200]}")
-                          else:
-                              url = data.get("href") or data.get("browser_download_url") or data.get("url")
-                              if url and url.startswith("https://"):
-                                  screenshot_urls[filename] = url
-                                  print(f"Upload {filename} embedded: {url[:100]}")
+                      clone = subprocess.run(
+                          ["git", "clone", "--depth=1", "--branch", assets_branch,
+                           "--single-branch", repo_url, assets_dir],
+                          capture_output=True, text=True, timeout=60
+                      )
+                      if clone.returncode != 0:
+                          print(f"Branch {assets_branch} not found, initializing orphan")
+                          shutil.rmtree(assets_dir, ignore_errors=True)
+                          os.makedirs(assets_dir)
+                          subprocess.run(["git", "init", "-b", assets_branch, assets_dir],
+                                         check=True, capture_output=True)
+                          subprocess.run(["git", "-C", assets_dir, "remote", "add", "origin", repo_url],
+                                         check=True, capture_output=True)
+
+                      subprocess.run(["git", "-C", assets_dir, "config", "user.name", "qailify-bot"],
+                                     check=True, capture_output=True)
+                      subprocess.run(["git", "-C", assets_dir, "config", "user.email",
+                                      "qailify-bot@users.noreply.github.com"],
+                                     check=True, capture_output=True)
+
+                      rel_dir = f"pr-{pr_number}/run-{run_id}"
+                      asset_target_dir = os.path.join(assets_dir, rel_dir)
+                      os.makedirs(asset_target_dir, exist_ok=True)
+                      for png_path in all_screenshots:
+                          filename = os.path.basename(png_path)
+                          shutil.copy2(png_path, os.path.join(asset_target_dir, filename))
+
+                      subprocess.run(["git", "-C", assets_dir, "add", "."],
+                                     check=True, capture_output=True)
+                      commit = subprocess.run(
+                          ["git", "-C", assets_dir, "commit", "-m",
+                           f"qailify: screenshots for PR #{pr_number} run {run_id}"],
+                          capture_output=True, text=True
+                      )
+                      print(f"git commit rc={commit.returncode}: {(commit.stdout or commit.stderr)[:200]}")
+                      push = subprocess.run(
+                          ["git", "-C", assets_dir, "push", "-u", "origin", assets_branch],
+                          capture_output=True, text=True, timeout=60
+                      )
+                      print(f"git push rc={push.returncode}: {(push.stdout or push.stderr)[:400]}")
+                      if push.returncode == 0:
+                          for png_path in all_screenshots:
+                              filename = os.path.basename(png_path)
+                              screenshot_urls[filename] = (
+                                  f"https://raw.githubusercontent.com/{repo}/"
+                                  f"{assets_branch}/{rel_dir}/{filename}"
+                              )
+                          print(f"Screenshots pushed: {len(screenshot_urls)}")
+                      else:
+                          print("Screenshot push failed — embedding will fall back to artifact link",
+                                file=sys.stderr)
                   except Exception as e:
-                      print(f"Upload skipped for {filename}: {e}", file=sys.stderr)
+                      import traceback
+                      print(f"Screenshot push error: {e}\n{traceback.format_exc()}", file=sys.stderr)
+                  finally:
+                      shutil.rmtree(assets_dir, ignore_errors=True)
 
               missing_screenshots = [os.path.basename(p) for p in all_screenshots if os.path.basename(p) not in screenshot_urls]
               artifact_note = f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url})_" if missing_screenshots else ""
