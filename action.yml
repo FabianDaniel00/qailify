@@ -183,9 +183,24 @@ runs:
         QAILIFY_TRIGGER:   ${{ steps.parse.outputs.trigger }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/post_invalid.py"
 
+    # --- preflight: review/edit_plan need an existing plan comment. If none,
+    #     post a `no-plan` reply immediately (no Claude API spend) and skip
+    #     the rest of the run via `outputs.skip=true`. ---
+    - id: preflight
+      if: steps.parse.outputs.command == 'review' || steps.parse.outputs.command == 'edit_plan'
+      shell: bash
+      env:
+        GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
+        COMMAND:           ${{ steps.parse.outputs.command }}
+        PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_COMMENTER: ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:   ${{ steps.parse.outputs.trigger }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/preflight.py"
+
     # --- valid commands: status comment + Claude work ---
     - name: Capture pre-edit plan body (edit_plan)
-      if: steps.parse.outputs.command == 'edit_plan'
+      if: steps.parse.outputs.command == 'edit_plan' && steps.preflight.outputs.skip != 'true'
       shell: bash
       env:
         GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
@@ -206,7 +221,7 @@ runs:
         fi
 
     - name: Post status comment
-      if: steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review'
+      if: (steps.parse.outputs.command == 'plan') || ((steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review') && steps.preflight.outputs.skip != 'true')
       shell: bash
       env:
         GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
@@ -218,7 +233,7 @@ runs:
 
     # --- review-only: checkout PR code, install runtimes, boot the app, install playwright ---
     - name: Checkout PR head (review)
-      if: steps.parse.outputs.command == 'review'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       uses: actions/checkout@v4
       with:
         ref: refs/pull/${{ steps.parse.outputs.pr_number }}/head
@@ -226,26 +241,26 @@ runs:
     - name: Setup Node (review)
       # Always installed — Playwright MCP needs Node regardless of the
       # stack the app under test is written in.
-      if: steps.parse.outputs.command == 'review'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       uses: actions/setup-node@v4
       with:
         node-version: ${{ inputs.node-version }}
 
     - name: Setup Ruby (review, rails)
-      if: steps.parse.outputs.command == 'review' && inputs.stack == 'rails'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true' && inputs.stack == 'rails'
       uses: ruby/setup-ruby@v1
       with:
         ruby-version: ${{ inputs.ruby-version }}
 
     - name: Setup Erlang/Elixir (review, phoenix)
-      if: steps.parse.outputs.command == 'review' && inputs.stack == 'phoenix'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true' && inputs.stack == 'phoenix'
       uses: erlef/setup-beam@v1
       with:
         otp-version: ${{ inputs.erlang-version }}
         elixir-version: ${{ inputs.elixir-version }}
 
     - name: Start app under test (review)
-      if: steps.parse.outputs.command == 'review' && inputs.start-app-cmd != ''
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true' && inputs.start-app-cmd != ''
       shell: bash
       run: |
         set -e
@@ -254,7 +269,7 @@ runs:
         npx --yes wait-on "${{ inputs.app-url }}" --timeout 300000
 
     - name: Install Playwright browsers (review)
-      if: steps.parse.outputs.command == 'review'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       shell: bash
       env:
         BROWSERS: ${{ inputs.browsers }}
@@ -269,7 +284,7 @@ runs:
         done
 
     - name: Generate MCP config (review)
-      if: steps.parse.outputs.command == 'review'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       shell: bash
       env:
         BROWSERS: ${{ inputs.browsers }}
@@ -295,7 +310,7 @@ runs:
     #     `@path` prompt reference is workspace-relative and doesn't resolve paths
     #     inside $GITHUB_ACTION_PATH, so we pass the content inline instead) ---
     - id: load-prompt
-      if: steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review'
+      if: (steps.parse.outputs.command == 'plan') || ((steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review') && steps.preflight.outputs.skip != 'true')
       shell: bash
       env:
         CMD: ${{ steps.parse.outputs.command }}
@@ -335,7 +350,7 @@ runs:
 
     - name: Run Claude (edit_plan)
       id: claude_edit
-      if: steps.parse.outputs.command == 'edit_plan'
+      if: steps.parse.outputs.command == 'edit_plan' && steps.preflight.outputs.skip != 'true'
       continue-on-error: true
       uses: anthropics/claude-code-action@v1
       env:
@@ -358,7 +373,7 @@ runs:
 
     - name: Run Claude (review)
       id: claude_review
-      if: steps.parse.outputs.command == 'review'
+      if: steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       continue-on-error: true
       uses: anthropics/claude-code-action@v1
       env:
@@ -383,7 +398,7 @@ runs:
           --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
 
     - name: Finalize
-      if: always() && (steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review')
+      if: always() && ((steps.parse.outputs.command == 'plan') || ((steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review') && steps.preflight.outputs.skip != 'true'))
       shell: bash
       env:
         GH_TOKEN:           ${{ steps.app-token.outputs.token || github.token }}
@@ -411,7 +426,7 @@ runs:
       run: python3 -u "$GITHUB_ACTION_PATH/scripts/finalize.py"
 
     - name: Upload QA screenshots (review)
-      if: always() && steps.parse.outputs.command == 'review'
+      if: always() && steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       uses: actions/upload-artifact@v4
       with:
         name: qailify-screenshots
@@ -420,7 +435,7 @@ runs:
         retention-days: 14
 
     - name: Stop app under test
-      if: always() && steps.parse.outputs.command == 'review'
+      if: always() && steps.parse.outputs.command == 'review' && steps.preflight.outputs.skip != 'true'
       shell: bash
       run: |
         [ -f /tmp/qailify-app.pid ] && kill "$(cat /tmp/qailify-app.pid)" 2>/dev/null || true

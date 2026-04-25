@@ -34,5 +34,6 @@ jobs:
           browsers:          chromium,firefox
           check-responsive:  true
           effort:            normal
+          model:             claude-sonnet-4-6
           app-id:            ${{ secrets.QAILIFY_APP_ID }}
           app-private-key:   ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
