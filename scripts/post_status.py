@@ -1,11 +1,23 @@
-"""Post (or reuse) the "working on it" status comment and export its ID."""
+"""Post (or reuse) the "working on it" status comment and export its ID.
+
+Also sweeps any prior `<!-- qailify:invalid:v1 -->` comment from the PR — once
+a valid command lands, the rejection notice is no longer useful.
+"""
 
 import os
 import subprocess
 import sys
 import time
 
-from common import post_comment, patch_comment, repo, run_url, write_github_env
+from common import (
+    delete_comment_safe,
+    footer_block,
+    post_comment,
+    patch_comment,
+    repo,
+    run_url,
+    write_github_env,
+)
 
 
 MESSAGES = {
@@ -32,10 +44,29 @@ def find_existing_review_comment(pr_number: str) -> str:
     return r.stdout.strip()
 
 
+def sweep_invalid_comments(pr_number: str) -> None:
+    """Delete any prior `qailify:invalid:v1` comments on this PR."""
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
+         "--paginate", "--jq",
+         '.[] | select(.body | contains("<!-- qailify:invalid:v1 -->")) | .id'],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        print(f"sweep query failed: {r.stderr}", file=sys.stderr)
+        return
+    for cid in r.stdout.strip().splitlines():
+        cid = cid.strip()
+        if cid:
+            delete_comment_safe(cid)
+            print(f"Removed prior invalid-command comment {cid}", file=sys.stderr)
+
+
 def main() -> None:
     command = os.environ["COMMAND"]
     pr_number = os.environ["PR_NUMBER"]
-    commenter = os.environ["COMMENTER"]
+
+    sweep_invalid_comments(pr_number)
 
     title, detail = MESSAGES[command]
     marker = "<!-- qailify:review:v1 -->" if command == "review" else "<!-- qailify:status:v1 -->"
@@ -43,7 +74,8 @@ def main() -> None:
         f"{marker}\n"
         f"## {title}\n\n"
         f"{detail}\n\n"
-        f"[View running workflow]({run_url()}) · _Triggered by @{commenter}_"
+        f"[View running workflow]({run_url()})"
+        f"{footer_block(include_runtime=False)}"
     )
 
     if command == "review":

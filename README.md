@@ -71,6 +71,7 @@ See the full input list in [`action.yml`](action.yml).
 │   ├── common.py                       # shared helpers (cost, elapsed, gh)
 │   ├── parse_command.py                # parses "@qailify <cmd> <args>"
 │   ├── post_status.py                  # "working on it" comment
+│   ├── post_invalid.py                 # "unknown command" reply with help text
 │   ├── upload_screenshots.py           # Linear CDN upload + git-branch fallback
 │   ├── finalize.py                     # unified finalize for all 3 commands
 │   └── setup-demo-branches.sh          # materializes the two demo PR branches
@@ -100,3 +101,16 @@ via the `model` input on the action.
 1. Follow [docs/SETUP.md](docs/SETUP.md) to add secrets + (optionally) the GitHub App.
 2. `scripts/setup-demo-branches.sh` to push the two demo branches.
 3. Open PRs and walk through [docs/DEMO.md](docs/DEMO.md).
+
+## Releasing (maintainer)
+
+Consumers reference QAIlify as `FabianDaniel00/qailify@v1`. To cut a new release:
+
+1. Land changes on `main`.
+2. Tag: `git tag -fa v1 -m "QAIlify v1.x"` (force-update so consumers pick up
+   the latest fix on the `v1` line).
+3. Push: `git push origin v1 --force`.
+4. Optionally `gh release create v1.x.y --generate-notes` for a GitHub release.
+
+Composite actions don't need a build step — `action.yml` at the repo root is
+all GitHub needs to resolve `<owner>/<repo>@<tag>`.
