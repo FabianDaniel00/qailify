@@ -24,8 +24,10 @@ inputs:
     description: |
       Shell command that boots the app under test. Runs from the checked-out PR
       root before `@qailify review` starts. Can be anything that ends with the
-      app listening on `app-url`. Example:
-        cd sample-app && npm ci && npm run build && npm run start -- -p 3000
+      app listening on `app-url`. Examples:
+        Node:    cd sample-app && npm ci && npm run build && npm run start -- -p 3000
+        Rails:   cd sample-app && bundle install && bin/rails s -p 3000
+        Phoenix: cd sample-app && mix deps.get && mix phx.server
       Only needed for `@qailify review` — plan and edit_plan ignore it.
     required: false
     default: ""
@@ -38,6 +40,48 @@ inputs:
       `start-app-cmd` empty.
     required: false
     default: http://localhost:3000
+
+  stack:
+    description: |
+      Runtime family to install for the app under test (review only). One of:
+        node    — install Node only (default).
+        rails   — install Node + Ruby.
+        phoenix — install Node + Erlang/OTP + Elixir.
+        other   — install Node only; bring your own runtime install steps in
+                  the workflow before this action runs.
+      Node is always installed regardless of stack — Playwright MCP needs it.
+      Pin specific versions via `node-version`, `ruby-version`,
+      `erlang-version`, `elixir-version`.
+    required: false
+    default: node
+
+  node-version:
+    description: |
+      Node version installed by `actions/setup-node` (always runs). Accepts
+      anything `setup-node` accepts, including `lts/*`, `20.x`, `20.11.0`.
+    required: false
+    default: 20
+
+  ruby-version:
+    description: |
+      Ruby version installed by `ruby/setup-ruby` when `stack: rails`.
+      Ignored for other stacks. Accepts anything `setup-ruby` accepts.
+    required: false
+    default: 3.3
+
+  erlang-version:
+    description: |
+      Erlang/OTP version installed by `erlef/setup-beam` when `stack: phoenix`.
+      Ignored for other stacks.
+    required: false
+    default: 26
+
+  elixir-version:
+    description: |
+      Elixir version installed by `erlef/setup-beam` when `stack: phoenix`.
+      Ignored for other stacks.
+    required: false
+    default: 1.17
 
   browsers:
     description: |
@@ -83,7 +127,8 @@ inputs:
     description: |
       Optional. Numeric GitHub App ID. When set together with `app-private-key`,
       comments post under that App's identity (custom avatar/name). When either
-      is missing, comments post as `github-actions[bot]`.
+      is missing, comments post as `github-actions[bot]`. See docs/SETUP.md §4
+      for how to create your own App.
     required: false
     default: ""
 
@@ -113,17 +158,65 @@ runs:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.app-private-key }}
 
-    - name: Post status comment
-      if: steps.parse.outputs.command != 'none'
+    - name: Delete trigger comment
+      if: steps.parse.outputs.command != 'none' && github.event.comment.id != ''
       shell: bash
       env:
         GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-        COMMAND: ${{ steps.parse.outputs.command }}
+        TRIGGER_ID: ${{ github.event.comment.id }}
+      run: |
+        # Best-effort: silently ignore if the comment is already gone or the
+        # token can't delete it (low-permission first-time setup, etc.).
+        gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$TRIGGER_ID" \
+          && echo "Deleted trigger comment $TRIGGER_ID" \
+          || echo "Trigger comment $TRIGGER_ID could not be deleted (may already be gone)"
+
+    # --- invalid command path: post a help comment, skip Claude ---
+    - name: Post invalid-command comment
+      if: steps.parse.outputs.command == 'invalid'
+      shell: bash
+      env:
+        GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
+        PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_COMMENTER: ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:   ${{ steps.parse.outputs.trigger }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/post_invalid.py"
+
+    # --- valid commands: status comment + Claude work ---
+    - name: Capture pre-edit plan body (edit_plan)
+      if: steps.parse.outputs.command == 'edit_plan'
+      shell: bash
+      env:
+        GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
         PR_NUMBER: ${{ steps.parse.outputs.pr_number }}
-        COMMENTER: ${{ steps.parse.outputs.commenter }}
+      run: |
+        # Snapshot the existing plan comment so finalize.py can preserve the
+        # original `Triggered by @qailify plan …` line and append an edit-history
+        # entry. Claude rewrites the body during the patch, losing the footer.
+        plan_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+          --paginate --jq \
+          '[.[] | select(.body | startswith("<!-- qailify:plan:v1 -->"))] | last | .id // empty')
+        if [ -n "$plan_id" ]; then
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$plan_id" --jq .body \
+            > /tmp/qailify-plan-pre-edit.md
+          echo "Captured plan $plan_id ($(wc -l < /tmp/qailify-plan-pre-edit.md) lines)"
+        else
+          echo "No existing plan comment to capture — edit_plan will fail in the prompt"
+        fi
+
+    - name: Post status comment
+      if: steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review'
+      shell: bash
+      env:
+        GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
+        COMMAND:           ${{ steps.parse.outputs.command }}
+        PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        QAILIFY_COMMENTER: ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:   ${{ steps.parse.outputs.trigger }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/post_status.py"
 
-    # --- review-only: checkout PR code, boot the app, install playwright ---
+    # --- review-only: checkout PR code, install runtimes, boot the app, install playwright ---
     - name: Checkout PR head (review)
       if: steps.parse.outputs.command == 'review'
       uses: actions/checkout@v4
@@ -131,10 +224,25 @@ runs:
         ref: refs/pull/${{ steps.parse.outputs.pr_number }}/head
 
     - name: Setup Node (review)
+      # Always installed — Playwright MCP needs Node regardless of the
+      # stack the app under test is written in.
       if: steps.parse.outputs.command == 'review'
       uses: actions/setup-node@v4
       with:
-        node-version: "20"
+        node-version: ${{ inputs.node-version }}
+
+    - name: Setup Ruby (review, rails)
+      if: steps.parse.outputs.command == 'review' && inputs.stack == 'rails'
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ inputs.ruby-version }}
+
+    - name: Setup Erlang/Elixir (review, phoenix)
+      if: steps.parse.outputs.command == 'review' && inputs.stack == 'phoenix'
+      uses: erlef/setup-beam@v1
+      with:
+        otp-version: ${{ inputs.erlang-version }}
+        elixir-version: ${{ inputs.elixir-version }}
 
     - name: Start app under test (review)
       if: steps.parse.outputs.command == 'review' && inputs.start-app-cmd != ''
@@ -187,7 +295,7 @@ runs:
     #     `@path` prompt reference is workspace-relative and doesn't resolve paths
     #     inside $GITHUB_ACTION_PATH, so we pass the content inline instead) ---
     - id: load-prompt
-      if: steps.parse.outputs.command != 'none'
+      if: steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review'
       shell: bash
       env:
         CMD: ${{ steps.parse.outputs.command }}
@@ -210,6 +318,7 @@ runs:
       env:
         QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
         QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:           ${{ steps.parse.outputs.trigger }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_PLAN_PROMPT:       ${{ steps.parse.outputs.args }}
         QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
@@ -232,6 +341,7 @@ runs:
       env:
         QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
         QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:           ${{ steps.parse.outputs.trigger }}
         QAILIFY_EDIT_INSTRUCTIONS: ${{ steps.parse.outputs.args }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
@@ -254,6 +364,7 @@ runs:
       env:
         QAILIFY_PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
         QAILIFY_COMMENTER:         ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:           ${{ steps.parse.outputs.trigger }}
         QAILIFY_TARGET_URL:        ${{ inputs.app-url }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_BROWSERS:          ${{ inputs.browsers }}
@@ -272,7 +383,7 @@ runs:
           --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
 
     - name: Finalize
-      if: always() && steps.parse.outputs.command != 'none'
+      if: always() && (steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review')
       shell: bash
       env:
         GH_TOKEN:           ${{ steps.app-token.outputs.token || github.token }}
@@ -281,6 +392,8 @@ runs:
         COMMAND:            ${{ steps.parse.outputs.command }}
         COMMENTER:          ${{ steps.parse.outputs.commenter }}
         PR_NUMBER:          ${{ steps.parse.outputs.pr_number }}
+        QAILIFY_COMMENTER:  ${{ steps.parse.outputs.commenter }}
+        QAILIFY_TRIGGER:    ${{ steps.parse.outputs.trigger }}
         OUTCOME: >-
           ${{
             (steps.parse.outputs.command == 'plan'      && steps.claude_plan.outcome)   ||

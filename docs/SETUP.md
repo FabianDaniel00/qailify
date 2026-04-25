@@ -36,12 +36,62 @@ jobs:
 | `linear-api-key`   |          | `""`                    | Linear personal API key. Without it, the full QA report lands inline on the PR instead of the linked Linear ticket.                                                                          |
 | `start-app-cmd`    |          | `""`                    | Shell command that boots the app under test before `@qailify review`. Runs in the PR root. Example: `cd sample-app && npm ci && npm run build && npm run start -- -p 3000`. Plan/edit_plan don't need it. |
 | `app-url`          |          | `http://localhost:3000` | URL that must become reachable before the review starts. Point it at `localhost` after `start-app-cmd` binds a port, or at a preview-deployment URL if you leave `start-app-cmd` empty.       |
+| `stack`            |          | `node`                  | Runtime family to install for the app under test (review only). One of `node`, `rails`, `phoenix`, `other`. Node is always installed regardless — Playwright MCP needs it. Pin versions via the `*-version` inputs. See "Stacks beyond the defaults" below. |
+| `node-version`     |          | `20`                    | Node version installed by `setup-node` (always). Accepts anything `setup-node` does — `lts/*`, `20.x`, `20.11.0`, etc. |
+| `ruby-version`     |          | `3.3`                   | Ruby version installed by `setup-ruby` when `stack: rails`. Ignored otherwise. |
+| `erlang-version`   |          | `26`                    | Erlang/OTP version installed by `setup-beam` when `stack: phoenix`. Ignored otherwise. |
+| `elixir-version`   |          | `1.17`                  | Elixir version installed by `setup-beam` when `stack: phoenix`. Ignored otherwise. |
 | `browsers`         |          | `chromium`              | Comma-separated list of Playwright browsers to exercise. Valid values: `chromium`, `firefox`, `webkit`. The first entry is the MCP primary (full plan runs there); extras get a cross-browser visual check. |
 | `check-responsive` |          | `false`                 | When `true`, the review also walks key plan steps at 375×667 mobile viewport and flags layout regressions.                                                                                    |
 | `effort`           |          | `normal`              | Thoroughness dial: `low` · `normal` · `high`. Drives plan breadth, review depth, turn budget, run-time, and API cost together. `high` re-walks every step in every extra browser and at mobile viewport (when `check-responsive` is on); `low` does minimum spot checks and skips cross-browser / mobile beyond the single highest-risk step. |
 | `model`            |          | `claude-sonnet-4-6`     | Claude model ID. QAIlify was tuned on Sonnet 4.6 with extended thinking.                                                                                                                     |
-| `app-id`           |          | `""`                    | Optional numeric GitHub App ID. When set with `app-private-key`, comments post under that App's identity; otherwise they post as `github-actions[bot]`.                                       |
+| `app-id`           |          | `""`                    | Optional numeric GitHub App ID. When set with `app-private-key`, comments post under that App's identity; otherwise they post as `github-actions[bot]`. See §4. |
 | `app-private-key`  |          | `""`                    | Optional `.pem` contents of the GitHub App private key.                                                                                                                                      |
+
+### Stacks beyond the defaults
+
+The `stack` input controls which app-runtime gets installed before
+`start-app-cmd` runs. Out of the box:
+
+| `stack` value | Installed runtimes                              | Version inputs                                      |
+| ------------- | ----------------------------------------------- | --------------------------------------------------- |
+| `node`        | Node (default)                                  | `node-version`                                      |
+| `rails`       | Node + Ruby                                     | `node-version`, `ruby-version`                      |
+| `phoenix`     | Node + Erlang/OTP + Elixir                      | `node-version`, `erlang-version`, `elixir-version`  |
+| `other`       | Node only                                       | `node-version`                                      |
+
+Node is always installed because Playwright MCP needs it, regardless of what
+the app under test is written in. Pin versions explicitly when reproducibility
+matters:
+
+```yaml
+- uses: FabianDaniel00/qailify@v1
+  with:
+    stack:           phoenix
+    erlang-version:  "27.0"
+    elixir-version:  "1.17.2"
+    start-app-cmd:   "cd sample-app && mix deps.get && mix phx.server"
+```
+
+If your app uses something else (Go, Django, Java, .NET, …), set
+`stack: other` and add your own setup step **before** the QAIlify action:
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-go@v5      # or setup-python, setup-java, etc.
+    with:
+      go-version: "1.22"
+  - uses: FabianDaniel00/qailify@v1
+    with:
+      stack: other
+      start-app-cmd: "go run ./cmd/server"
+      app-url: http://localhost:3000
+      ...
+```
+
+`start-app-cmd` runs in the PR root, so anything reachable in `$PATH` after
+your setup step will work.
 
 ## 2. Add secrets
 

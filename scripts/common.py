@@ -59,13 +59,72 @@ def cost_str() -> str:
     return out
 
 
-def footer_block() -> str:
+def trigger_str() -> str:
+    r"""`Triggered by @<user>: \`@qailify …\`` snippet for footers, or ''."""
+    commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
+    trigger = os.environ.get("QAILIFY_TRIGGER", "").strip()
+    if not commenter and not trigger:
+        return ""
+    if trigger:
+        # Backticks in the trigger line would break inline-code rendering.
+        safe = trigger.replace("`", "")
+        return f"Triggered by @{commenter}: `{safe}`" if commenter else f"`{safe}`"
+    return f"Triggered by @{commenter}"
+
+
+def _runtime_parts() -> list[str]:
     parts = []
     if e := elapsed_str():
         parts.append(f"Generated in {e}")
     if c := cost_str():
         parts.append(f"API cost: {c}")
+    return parts
+
+
+def footer_block(*, include_runtime: bool = True) -> str:
+    """Footer block stamped on QAIlify-posted comments.
+
+    The trigger line (commenter + raw `@qailify …`) is always shown when
+    available. `include_runtime` adds elapsed time + API cost — set False on
+    the initial "working on it" post where neither is known yet.
+    """
+    parts = []
+    if t := trigger_str():
+        parts.append(t)
+    if include_runtime:
+        parts.extend(_runtime_parts())
     return ("\n\n---\n_" + " · ".join(parts) + "_") if parts else ""
+
+
+# Plan-comment-specific footer with markers so `@qailify edit_plan` can append
+# an edit-history entry without losing the original `@qailify plan` trigger.
+PLAN_FOOTER_MARKER = "<!-- qailify:plan-footer:v1 -->"
+PLAN_EDITS_MARKER = "<!-- qailify:plan-edits:v1 -->"
+
+
+def plan_footer_block() -> str:
+    """Markered footer used on the plan comment after `@qailify plan` succeeds."""
+    parts = []
+    if t := trigger_str():
+        parts.append(t)
+    parts.extend(_runtime_parts())
+    if not parts:
+        return ""
+    return f"\n\n---\n{PLAN_FOOTER_MARKER}\n_" + " · ".join(parts) + "_"
+
+
+def plan_edit_entry() -> str:
+    """One bullet for the plan comment's edit history, or ''."""
+    commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
+    trigger = os.environ.get("QAILIFY_TRIGGER", "").strip().replace("`", "")
+    if not commenter and not trigger:
+        return ""
+    line = (f"- @{commenter}: `{trigger}`" if commenter and trigger
+            else f"- `{trigger}`" if trigger
+            else f"- @{commenter}")
+    if runtime := " · ".join(_runtime_parts()):
+        line += f" · {runtime}"
+    return line
 
 
 def _gh_input_json(body: str) -> str:
@@ -97,6 +156,21 @@ def post_comment(pr_number: str, body: str) -> str:
         print(r.stderr or r.stdout, file=sys.stderr)
         r.check_returncode()
     return r.stdout.strip()
+
+
+def delete_comment_safe(comment_id: str) -> bool:
+    """DELETE an issue comment. Returns True on success; logs and returns False on
+    failure (already deleted, missing permission, etc.) without raising."""
+    r = subprocess.run(
+        ["gh", "api", "-X", "DELETE",
+         f"repos/{repo()}/issues/comments/{comment_id}"],
+        capture_output=True, text=True,
+    )
+    if r.returncode == 0:
+        return True
+    print(f"delete comment {comment_id} failed: "
+          f"{(r.stderr or r.stdout).strip()}", file=sys.stderr)
+    return False
 
 
 def get_comment_body(comment_id: str) -> str:
