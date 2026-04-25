@@ -72,6 +72,15 @@ def trigger_str() -> str:
     return f"Triggered by @{commenter}"
 
 
+def _runtime_parts() -> list[str]:
+    parts = []
+    if e := elapsed_str():
+        parts.append(f"Generated in {e}")
+    if c := cost_str():
+        parts.append(f"API cost: {c}")
+    return parts
+
+
 def footer_block(*, include_runtime: bool = True) -> str:
     """Footer block stamped on QAIlify-posted comments.
 
@@ -83,11 +92,39 @@ def footer_block(*, include_runtime: bool = True) -> str:
     if t := trigger_str():
         parts.append(t)
     if include_runtime:
-        if e := elapsed_str():
-            parts.append(f"Generated in {e}")
-        if c := cost_str():
-            parts.append(f"API cost: {c}")
+        parts.extend(_runtime_parts())
     return ("\n\n---\n_" + " · ".join(parts) + "_") if parts else ""
+
+
+# Plan-comment-specific footer with markers so `@qailify edit_plan` can append
+# an edit-history entry without losing the original `@qailify plan` trigger.
+PLAN_FOOTER_MARKER = "<!-- qailify:plan-footer:v1 -->"
+PLAN_EDITS_MARKER = "<!-- qailify:plan-edits:v1 -->"
+
+
+def plan_footer_block() -> str:
+    """Markered footer used on the plan comment after `@qailify plan` succeeds."""
+    parts = []
+    if t := trigger_str():
+        parts.append(t)
+    parts.extend(_runtime_parts())
+    if not parts:
+        return ""
+    return f"\n\n---\n{PLAN_FOOTER_MARKER}\n_" + " · ".join(parts) + "_"
+
+
+def plan_edit_entry() -> str:
+    """One bullet for the plan comment's edit history, or ''."""
+    commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
+    trigger = os.environ.get("QAILIFY_TRIGGER", "").strip().replace("`", "")
+    if not commenter and not trigger:
+        return ""
+    line = (f"- @{commenter}: `{trigger}`" if commenter and trigger
+            else f"- `{trigger}`" if trigger
+            else f"- @{commenter}")
+    if runtime := " · ".join(_runtime_parts()):
+        line += f" · {runtime}"
+    return line
 
 
 def _gh_input_json(body: str) -> str:
