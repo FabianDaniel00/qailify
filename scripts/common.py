@@ -158,6 +158,28 @@ def post_comment(pr_number: str, body: str) -> str:
     return r.stdout.strip()
 
 
+def sweep_marker_comments(pr_number: str, marker: str) -> int:
+    """Delete every PR comment whose body contains `marker`. Returns the number
+    deleted. Used to keep meta-comments (`qailify:invalid:v1`, `qailify:no-plan:v1`)
+    from stacking across reruns."""
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
+         "--paginate", "--jq",
+         f'.[] | select(.body | contains("{marker}")) | .id'],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        print(f"sweep query failed for {marker}: "
+              f"{(r.stderr or r.stdout).strip()}", file=sys.stderr)
+        return 0
+    count = 0
+    for cid in r.stdout.strip().splitlines():
+        cid = cid.strip()
+        if cid and delete_comment_safe(cid):
+            count += 1
+    return count
+
+
 def delete_comment_safe(comment_id: str) -> bool:
     """DELETE an issue comment. Returns True on success; logs and returns False on
     failure (already deleted, missing permission, etc.) without raising."""

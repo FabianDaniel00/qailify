@@ -8,11 +8,12 @@ Re-running with a valid command will sweep this notice (see post_status.py).
 """
 
 import os
-import subprocess
 import sys
 
-from common import delete_comment_safe, footer_block, post_comment, repo
+from common import footer_block, post_comment, sweep_marker_comments
 
+
+INVALID_MARKER = "<!-- qailify:invalid:v1 -->"
 
 HELP = (
     "**Available commands:**\n"
@@ -23,30 +24,14 @@ HELP = (
 )
 
 
-def sweep_prior_invalid(pr_number: str) -> None:
-    r = subprocess.run(
-        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
-         "--paginate", "--jq",
-         '.[] | select(.body | contains("<!-- qailify:invalid:v1 -->")) | .id'],
-        capture_output=True, text=True,
-    )
-    if r.returncode != 0:
-        print(f"sweep query failed: {r.stderr}", file=sys.stderr)
-        return
-    for cid in r.stdout.strip().splitlines():
-        cid = cid.strip()
-        if cid:
-            delete_comment_safe(cid)
-
-
 def main() -> None:
     pr_number = os.environ["PR_NUMBER"]
     commenter = os.environ.get("COMMENTER", "")
 
-    sweep_prior_invalid(pr_number)
+    sweep_marker_comments(pr_number, INVALID_MARKER)
 
     body = (
-        "<!-- qailify:invalid:v1 -->\n"
+        f"{INVALID_MARKER}\n"
         "## ❓ QAIlify — unknown command\n\n"
         f"@{commenter}, I didn't recognise that command "
         "(or required arguments were missing).\n\n"
