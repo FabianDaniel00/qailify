@@ -90,7 +90,10 @@ After desktop plan, `browser_resize` (375 × 667) and re-walk:
 - `normal` — 2–3 highest-risk steps.
 - `high` — every plan step in order.
 
-Screenshot when layout differs or anything overflows. Report as `Step N.N (mobile)`. Console rule same as §3 (drain + sub-bullet only if non-empty).
+Screenshot when layout differs or anything overflows. Report each as
+`- **Step <X>.<Y> (mobile)** — …` where `<X>.<Y>` is the **same step number from
+the desktop pass** (e.g. `**Step 1.2 (mobile)**`). Console rule same as §3
+(drain + sub-bullet only if non-empty).
 
 Skip if env var is `"false"`, unset, or missing.
 
@@ -98,17 +101,23 @@ Skip if env var is `"false"`, unset, or missing.
 
 Skip if only one browser. For each extra browser:
 
-**`low` / `normal`** — main-screen screenshot via CLI only:
+**`low` / `normal`** — single main-screen screenshot via CLI:
 ```bash
 npx --yes playwright@latest screenshot --browser firefox \
   --wait-for-timeout 2000 \
-  "$QAILIFY_TARGET_URL" "/tmp/qailify-screenshots/step-<N>-<browser>.png" 2>/dev/null
+  "$QAILIFY_TARGET_URL" "/tmp/qailify-screenshots/step-<n>-firefox.png" 2>/dev/null
 ```
-Report one line per browser as `Step N.N (<browser>)`. No Console sub-bullet (JS hook not available in CLI pass).
+Report one line per extra browser as `- **Cross-browser (<browser>)** — …` —
+no `Step X.Y` prefix, this is a single visual sanity check, not a per-step pass.
+No Console sub-bullet (JS hook not available in CLI pass).
 
-**`high`** — re-walk every plan step in each extra browser (CLI screenshot per step at its URL). Report one line per (step, browser) pair. No Console sub-bullet.
+**`high`** — re-walk every plan step in each extra browser (CLI screenshot per
+step at its URL). Report one line per (step, browser) pair as
+`- **Step <X>.<Y> (<browser>)** — …` using the **same `<X>.<Y>` as the desktop
+step**. No Console sub-bullet.
 
-Name: `step-<N>-<browser>.png`, index continues from desktop.
+Filename pattern: `step-<n>-<browser>.png`, where `<n>` is the flat screenshot
+index continuing from desktop.
 
 ## 4. Save the Linear report
 
@@ -125,15 +134,20 @@ Body order:
    - Entire `### Acceptance` block (header + bullets) — moves to §5 item 5.
    - Trailing footer from the final `---` + `@<login>` mention to end.
    - Checkbox: every `- **Step` → `- [x] **Step`.
-4. `---` then `### 📋 Results` — one bullet per step:
-   - `- **Step N.N** — ✅ Pass — note.` (+ ` 📸 step-N.png` if captured)
-   - `- **Step N.N** — ❌ Fail — note + snapshot. 📸 step-N.png`
-   - `- **Step N.N** — ⚠️ Warning — note + snapshot. 📸 step-N.png`
+4. `---` then `### 📋 Results` — one bullet per step. `<X>.<Y>` is the
+   plan's section.step (e.g. `1.2`); `<n>` is the flat screenshot index.
+   Substitute literal numbers:
+   - `- **Step <X>.<Y>** — ✅ Pass — note.` (+ ` 📸 step-<n>.png` if captured)
+   - `- **Step <X>.<Y>** — ❌ Fail — note + snapshot. 📸 step-<n>.png`
+   - `- **Step <X>.<Y>** — ⚠️ Warning — note + snapshot. 📸 step-<n>.png`
+   - Mobile re-walks: `- **Step <X>.<Y> (mobile)** — …` (same X.Y as desktop).
+   - Cross-browser low/normal: `- **Cross-browser (<browser>)** — …` (no step prefix).
+   - Cross-browser high: `- **Step <X>.<Y> (<browser>)** — …` (same X.Y as desktop).
    - Add `  - **Console:** <errors>` sub-bullet only when non-empty.
 5. `---` then `### ✅ Acceptance` — one bullet per item from the plan's original `### Acceptance` block, judged:
    - `- **<criterion>** — ✅ Met — <1-sentence evidence>.`
    - `- **<criterion>** — ❌ Not met — <evidence + failing step>.`
-   "No unexpected console errors" is **❌ Not met** whenever any Results bullet has a `**Console:**` sub-bullet that is not annotated `(pre-existing)`. Application-level `console.error`/`Error`/`Unhandled` entries always count as unexpected regardless of whether the call appears in the diff — cite the offending Step N.N.
+   "No unexpected console errors" is **❌ Not met** whenever any Results bullet has a `**Console:**` sub-bullet that is not annotated `(pre-existing)`. Application-level `console.error`/`Error`/`Unhandled` entries always count as unexpected regardless of whether the call appears in the diff — cite the offending `Step <X>.<Y>`.
 6. `---` then `### 📊 Summary` then `**<N> passed / <M> failed / <K> warnings**`
 7. `---` then `Reviewed from [PR #<num>](<pr_url>) · @<commenter> — ping me again with \`@qailify review\` after you push fixes.`
 

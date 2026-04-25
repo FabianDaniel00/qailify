@@ -30,19 +30,22 @@ def elapsed_str() -> str:
     return f"{elapsed // 60}m {elapsed % 60}s" if elapsed >= 60 else f"{elapsed}s"
 
 
-def cost_str() -> str:
+_COST_CACHE: str | None = None
+
+
+def _read_cost() -> str:
     runner_temp = os.environ.get("RUNNER_TEMP", "/home/runner/work/_temp")
     path = os.path.join(runner_temp, "claude-execution-output.json")
-    print(f"Cost file: {path} (exists: {os.path.exists(path)})")
     if not os.path.exists(path):
+        print(f"cost: no file at {path}", file=sys.stderr)
         return ""
     try:
         with open(path) as f:
             data = json.load(f)
     except Exception as e:
-        print(f"cost-file read failed: {e}", file=sys.stderr)
+        print(f"cost: read failed: {e}", file=sys.stderr)
         return ""
-    print(f"Cost data ({type(data).__name__}): {str(data)[:200]}")
+
     cost = 0.0
     if isinstance(data, list):
         cost = sum(i.get("cost_usd", 0) for i in data if isinstance(i, dict))
@@ -54,9 +57,18 @@ def cost_str() -> str:
     elif isinstance(data, dict):
         cost = data.get("total_cost_usd") or data.get("cost_usd") or 0
     out = f"${cost:.4f}" if cost else ""
-    if out:
-        print(f"Cost: {out}")
+    print(f"cost: {out or '(zero)'}", file=sys.stderr)
     return out
+
+
+def cost_str() -> str:
+    """Total Claude API cost for this run, or ''. Cached after first read so
+    multi-call paths (footer_block + plan_edit_entry, etc.) don't re-parse
+    the JSON each time."""
+    global _COST_CACHE
+    if _COST_CACHE is None:
+        _COST_CACHE = _read_cost()
+    return _COST_CACHE
 
 
 def trigger_str() -> str:
@@ -98,8 +110,14 @@ def footer_block(*, include_runtime: bool = True) -> str:
 
 # Plan-comment-specific footer with markers so `@qailify edit_plan` can append
 # an edit-history entry without losing the original `@qailify plan` trigger.
+# Three separate sections so each can be added/refreshed/dropped independently:
+#   plan-footer:   original `@qailify plan` trigger info (always present after plan)
+#   plan-edits:    edit history list (grows with every `@qailify edit_plan`)
+#   plan-reviewed: link to the latest review (added after `@qailify review`,
+#                  dropped on `@qailify edit_plan` since the plan changed)
 PLAN_FOOTER_MARKER = "<!-- qailify:plan-footer:v1 -->"
 PLAN_EDITS_MARKER = "<!-- qailify:plan-edits:v1 -->"
+PLAN_REVIEWED_MARKER = "<!-- qailify:plan-reviewed:v1 -->"
 
 
 def plan_footer_block() -> str:
@@ -111,6 +129,17 @@ def plan_footer_block() -> str:
     if not parts:
         return ""
     return f"\n\n---\n{PLAN_FOOTER_MARKER}\n_" + " · ".join(parts) + "_"
+
+
+def plan_reviewed_block(link_url: str, link_label: str) -> str:
+    """Markered block stamped onto the plan comment after `@qailify review`."""
+    if not link_url:
+        return ""
+    commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
+    line = f"**Last reviewed:** [{link_label}]({link_url})"
+    if commenter:
+        line += f" by @{commenter}"
+    return f"\n\n{PLAN_REVIEWED_MARKER}\n{line}"
 
 
 def plan_edit_entry() -> str:
@@ -155,6 +184,29 @@ def post_comment(pr_number: str, body: str) -> str:
     if r.returncode != 0:
         print(r.stderr or r.stdout, file=sys.stderr)
         r.check_returncode()
+    return r.stdout.strip()
+
+
+def find_comment_by_marker(pr_number: str, marker: str,
+                           *, startswith: bool = False) -> str:
+    """Return the latest PR comment ID matching `marker`, or '' on no match.
+
+    `startswith=True` is the right choice for primary content markers like
+    `<!-- qailify:plan:v1 -->` that anchor the start of the body. The default
+    `contains` matches anywhere — fine for meta markers (invalid, no-plan)
+    that are guaranteed to be at the top in our own comments.
+    """
+    op = "startswith" if startswith else "contains"
+    r = subprocess.run(
+        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
+         "--paginate", "--jq",
+         f'[.[] | select(.body | {op}("{marker}"))] | last | .id // empty'],
+        capture_output=True, text=True,
+    )
+    if r.returncode != 0:
+        print(f"comment lookup failed for {marker}: "
+              f"{(r.stderr or r.stdout).strip()}", file=sys.stderr)
+        return ""
     return r.stdout.strip()
 
 
