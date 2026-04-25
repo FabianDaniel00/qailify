@@ -16,12 +16,15 @@ import sys
 from common import (
     PLAN_EDITS_MARKER,
     PLAN_FOOTER_MARKER,
+    PLAN_REVIEWED_MARKER,
     elapsed_str,
+    find_comment_by_marker,
     footer_block,
     get_comment_body,
     patch_comment,
     plan_edit_entry,
     plan_footer_block,
+    plan_reviewed_block,
     post_comment,
     repo,
     run_id,
@@ -30,6 +33,24 @@ from common import (
 
 
 PLAN_PRE_EDIT_PATH = "/tmp/qailify-plan-pre-edit.md"
+PLAN_MARKER = "<!-- qailify:plan:v1 -->"
+
+
+def _find_plan_comment() -> str:
+    """Return the latest plan comment ID on this PR, or ''."""
+    return find_comment_by_marker(
+        os.environ["PR_NUMBER"], PLAN_MARKER, startswith=True)
+
+
+def _strip_section(body: str, marker: str) -> str:
+    """Cut `body` at `marker` and return the prefix, with trailing whitespace
+    and any dangling `\\n\\n---` separator above the marker stripped."""
+    if marker not in body:
+        return body
+    body = body[:body.index(marker)].rstrip()
+    if body.endswith("\n\n---"):
+        body = body[:-len("\n\n---")].rstrip()
+    return body
 
 
 def error_body(command: str, commenter: str, claude_output: str) -> str:
@@ -52,21 +73,6 @@ def error_body(command: str, commenter: str, claude_output: str) -> str:
     return "".join(parts) + footer_block()
 
 
-def _find_plan_comment_id() -> str | None:
-    pr_number = os.environ["PR_NUMBER"]
-    r = subprocess.run(
-        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
-         "--paginate", "--jq",
-         '[.[] | select(.body | startswith("<!-- qailify:plan:v1 -->"))] '
-         '| last | .id // empty'],
-        capture_output=True, text=True,
-    )
-    if r.returncode != 0:
-        print(f"plan comment lookup failed: {r.stderr}", file=sys.stderr)
-        return None
-    return r.stdout.strip() or None
-
-
 def _stamp_plan_initial_footer(status_id: str) -> None:
     """`@qailify plan` success: append the markered footer to the plan comment."""
     footer = plan_footer_block()
@@ -83,7 +89,8 @@ def _stamp_plan_initial_footer(status_id: str) -> None:
 
 def _append_plan_edit_entry() -> None:
     """`@qailify edit_plan` success: append a bullet to the plan comment's
-    edit-history list, preserving the original `Triggered by …` line."""
+    edit-history list, preserving the original `Triggered by …` line and
+    dropping any prior `Last reviewed:` block (the plan changed → review stale)."""
     entry = plan_edit_entry()
     if not entry:
         print("edit entry empty (no commenter/trigger) — skipping plan history update")
@@ -94,6 +101,8 @@ def _append_plan_edit_entry() -> None:
         pre_body = open(PLAN_PRE_EDIT_PATH).read()
         if PLAN_FOOTER_MARKER in pre_body:
             existing_footer = pre_body[pre_body.index(PLAN_FOOTER_MARKER):].rstrip()
+            # Drop the now-stale review-link section (plan body changed).
+            existing_footer = _strip_section(existing_footer, PLAN_REVIEWED_MARKER)
         else:
             print(f"pre-edit body has no {PLAN_FOOTER_MARKER} — legacy plan, "
                   f"original trigger info unavailable")
@@ -113,22 +122,75 @@ def _append_plan_edit_entry() -> None:
             + f"\n\n{PLAN_EDITS_MARKER}\n**Edits:**\n{entry}"
         )
 
-    plan_id = _find_plan_comment_id()
+    plan_id = _find_plan_comment()
     if not plan_id:
         print("no plan comment to update — skipping edit history append")
         return
 
-    current_body = get_comment_body(plan_id)
-    # If Claude left a footer marker behind, drop it — we own that section.
-    if PLAN_FOOTER_MARKER in current_body:
-        current_body = current_body[:current_body.index(PLAN_FOOTER_MARKER)].rstrip()
-        # Also drop a dangling `---` separator the body may have had above the marker.
-        if current_body.endswith("\n\n---"):
-            current_body = current_body[:-len("\n\n---")].rstrip()
+    # If Claude left any of our markers behind, drop everything from the first
+    # one onwards — finalize owns the entire footer region.
+    current_body = _strip_section(get_comment_body(plan_id), PLAN_FOOTER_MARKER)
 
     new_body = f"{current_body}\n\n---\n{updated_footer}"
     patch_comment(plan_id, new_body)
     print(f"Appended edit entry to plan {plan_id}: {entry}")
+
+
+def _stamp_review_link_on_plan(linear_url: str | None,
+                               pr_comment_url: str | None) -> None:
+    """`@qailify review` success: stamp/refresh the `Last reviewed: …` link
+    section on the plan comment. Links to Linear when available, otherwise to
+    the PR review-reference comment. No-op if no plan comment exists."""
+    if linear_url:
+        link_url, link_label = linear_url, "QA review on Linear"
+    elif pr_comment_url:
+        link_url, link_label = pr_comment_url, "QA review on this PR"
+    else:
+        print("no review link available — skipping plan stamp")
+        return
+
+    block = plan_reviewed_block(link_url, link_label)
+    if not block:
+        return
+
+    plan_id = _find_plan_comment()
+    if not plan_id:
+        print("no plan comment found — skipping review-link stamp")
+        return
+
+    body = _strip_section(get_comment_body(plan_id), PLAN_REVIEWED_MARKER)
+    patch_comment(plan_id, body + block)
+    print(f"Stamped review link on plan {plan_id}: {link_url}")
+
+
+def _stamp_simple_footer(status_id: str, label: str) -> None:
+    """Append `footer_block()` to a status comment, swallowing failures."""
+    footer = footer_block()
+    if not (status_id and footer):
+        return
+    try:
+        existing = get_comment_body(status_id)
+        patch_comment(status_id, existing + footer)
+        print(f"Stamped {label} footer on {status_id}")
+    except Exception as e:
+        print(f"{label} footer stamp failed: {e}", file=sys.stderr)
+
+
+def _post_error_and_exit(command: str) -> None:
+    """Patch the status comment (or post fresh) with the error body and exit 1."""
+    status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
+    body = error_body(
+        command,
+        os.environ["COMMENTER"],
+        os.environ.get("CLAUDE_OUTPUT", "").strip(),
+    )
+    if status_id:
+        patch_comment(status_id, body)
+        print(f"Patched error onto status comment {status_id}")
+    else:
+        new_id = post_comment(os.environ["PR_NUMBER"], body)
+        print(f"Posted new error comment {new_id}")
+    sys.exit(1)
 
 
 def finalize_simple() -> None:
@@ -137,40 +199,20 @@ def finalize_simple() -> None:
     runs."""
     outcome = os.environ.get("OUTCOME", "failure")
     status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-    commenter = os.environ["COMMENTER"]
     command = os.environ["COMMAND"]
     print(f"Finalize ({command}): outcome={outcome} status_id={status_id}")
 
-    if outcome == "success":
-        if command == "plan" and status_id:
-            _stamp_plan_initial_footer(status_id)
-        elif command == "edit_plan":
-            # Stamp the simple footer on the "plan updated ✅" status pointer.
-            if status_id:
-                footer = footer_block()
-                if footer:
-                    try:
-                        existing = get_comment_body(status_id)
-                        patch_comment(status_id, existing + footer)
-                        print(f"Stamped status-pointer footer on {status_id}")
-                    except Exception as e:
-                        print(f"status footer stamp failed: {e}", file=sys.stderr)
-            # Append edit entry to the plan comment itself.
-            _append_plan_edit_entry()
-        else:
-            print(f"unexpected command={command!r} — no footer stamp")
-        return
+    if outcome != "success":
+        _post_error_and_exit(command)
 
-    print(f"Posting error body (command={command})")
-    body = error_body(command, commenter,
-                      os.environ.get("CLAUDE_OUTPUT", "").strip())
-    if status_id:
-        patch_comment(status_id, body)
-        print(f"Patched error onto status comment {status_id}")
+    if command == "plan" and status_id:
+        _stamp_plan_initial_footer(status_id)
+    elif command == "edit_plan":
+        # Footer on the "plan updated ✅" status pointer + edit entry on plan.
+        _stamp_simple_footer(status_id, "status-pointer")
+        _append_plan_edit_entry()
     else:
-        new_id = post_comment(os.environ["PR_NUMBER"], body)
-        print(f"Posted new error comment {new_id}")
-    sys.exit(1)
+        print(f"unexpected command={command!r} — no footer stamp")
 
 
 def _post_linear(report_body: str, issue_uuid: str, linear_api_key: str,
@@ -231,7 +273,6 @@ def finalize_review() -> None:
 
     outcome = os.environ.get("OUTCOME", "failure")
     status_id = os.environ.get("QAILIFY_STATUS_COMMENT_ID", "")
-    commenter = os.environ["COMMENTER"]
     pr_number = os.environ["PR_NUMBER"]
     linear_api_key = os.environ.get("LINEAR_API_KEY", "")
     git_token = os.environ.get("GITHUB_TOKEN_WRITE", "") or os.environ.get("GH_TOKEN", "")
@@ -239,12 +280,7 @@ def finalize_review() -> None:
           f"linear_key={'set' if linear_api_key else 'unset'}")
 
     if outcome != "success":
-        body = error_body("review", commenter, os.environ.get("CLAUDE_OUTPUT", "").strip())
-        if status_id:
-            patch_comment(status_id, body)
-        else:
-            post_comment(pr_number, body)
-        sys.exit(1)
+        _post_error_and_exit("review")
 
     # Upload screenshots (Linear CDN primary, git branch fallback).
     all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
@@ -287,6 +323,7 @@ def finalize_review() -> None:
     # Post / update the PR comment.
     pr_report = "/tmp/qailify-review-ref.md"
     print(f"PR comment report exists: {os.path.exists(pr_report)}")
+    pr_comment_id = status_id
     if os.path.exists(pr_report):
         with open(pr_report) as f:
             body = embed(f.read().strip(), urls)
@@ -298,8 +335,8 @@ def finalize_review() -> None:
             patch_comment(status_id, body)
             print(f"Patched review result onto status comment {status_id} ({elapsed_str()})")
         else:
-            new_id = post_comment(pr_number, body)
-            print(f"Posted new review comment {new_id} ({elapsed_str()})")
+            pr_comment_id = post_comment(pr_number, body)
+            print(f"Posted new review comment {pr_comment_id} ({elapsed_str()})")
     elif status_id and (footer or artifact_note):
         try:
             existing = get_comment_body(status_id)
@@ -307,6 +344,12 @@ def finalize_review() -> None:
             print(f"Stamped footer onto status comment {status_id}")
         except Exception as e:
             print(f"status update failed: {e}", file=sys.stderr)
+
+    # Stamp a `Last reviewed: …` link on the plan comment so the plan itself
+    # points at the review (Linear comment if available, else this PR comment).
+    pr_comment_url = (f"https://github.com/{repo()}/pull/{pr_number}"
+                      f"#issuecomment-{pr_comment_id}") if pr_comment_id else None
+    _stamp_review_link_on_plan(linear_url, pr_comment_url)
 
 
 def main() -> None:

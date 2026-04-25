@@ -10,33 +10,19 @@ Outputs:
 """
 
 import os
-import subprocess
 import sys
 
 from common import (
+    find_comment_by_marker,
     footer_block,
     post_comment,
-    repo,
     sweep_marker_comments,
     write_github_output,
 )
 
 
 NO_PLAN_MARKER = "<!-- qailify:no-plan:v1 -->"
-
-
-def find_plan_comment_id(pr_number: str) -> str:
-    r = subprocess.run(
-        ["gh", "api", f"repos/{repo()}/issues/{pr_number}/comments",
-         "--paginate", "--jq",
-         '[.[] | select(.body | startswith("<!-- qailify:plan:v1 -->"))] '
-         '| last | .id // empty'],
-        capture_output=True, text=True,
-    )
-    if r.returncode != 0:
-        print(f"plan lookup failed: {r.stderr}", file=sys.stderr)
-        return ""
-    return r.stdout.strip()
+PLAN_MARKER = "<!-- qailify:plan:v1 -->"
 
 
 def main() -> None:
@@ -44,7 +30,7 @@ def main() -> None:
     pr_number = os.environ["PR_NUMBER"]
     commenter = os.environ.get("COMMENTER", "")
 
-    plan_id = find_plan_comment_id(pr_number)
+    plan_id = find_comment_by_marker(pr_number, PLAN_MARKER, startswith=True)
     if plan_id:
         print(f"Plan comment {plan_id} exists — proceeding with {command}",
               file=sys.stderr)
