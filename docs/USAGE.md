@@ -1,7 +1,10 @@
 # Usage
 
 Three commands. All triggered by a PR comment whose **first line** begins with
-`@qailify`.
+`@qailify`. The trigger comment itself is deleted as soon as the action picks
+it up — every QAIlify-posted comment carries a `Triggered by @<user>: \`@qailify …\``
+footer, so the original command is preserved without leaving the user's
+comment in the thread.
 
 ## `@qailify plan [optional guidance]`
 
@@ -55,6 +58,18 @@ Executes the plan.
 
 Re-running updates the same Linear comment (and the same PR comment) so you
 don't stack comments across iterations.
+
+## Unknown / incomplete commands
+
+Anything that isn't `plan`, `edit_plan <instructions>`, or `review` (e.g.
+`@qailify foo`, or `@qailify edit_plan` with no instructions) is treated as
+invalid:
+
+- The trigger comment is deleted immediately.
+- A single `<!-- qailify:invalid:v1 -->` reply is posted listing the available
+  commands and `@`-mentioning whoever triggered it.
+- The next valid trigger on the same PR sweeps that reply, so the rejection
+  notice never piles up.
 
 ## Expected artifacts
 

@@ -38,11 +38,11 @@ def error_body(command: str, commenter: str, claude_output: str) -> str:
         parts.append(f"\n**Last Claude message:**\n```\n{trunc}\n```\n")
     common_causes = (
         "missing `ANTHROPIC_API_KEY` secret"
-        + (", sample-app failed to start" if command == "review" else "")
+        + (", app failed to start" if command == "review" else "")
         + ", or Claude hit the turn limit — if the latter, run the command again."
     )
     parts.append(f"\n> _Common causes: {common_causes}_")
-    return "".join(parts)
+    return "".join(parts) + footer_block()
 
 
 def finalize_simple() -> None:
