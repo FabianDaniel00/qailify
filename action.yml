@@ -184,6 +184,27 @@ runs:
       run: python3 "$GITHUB_ACTION_PATH/scripts/post_invalid.py"
 
     # --- valid commands: status comment + Claude work ---
+    - name: Capture pre-edit plan body (edit_plan)
+      if: steps.parse.outputs.command == 'edit_plan'
+      shell: bash
+      env:
+        GH_TOKEN:  ${{ steps.app-token.outputs.token || github.token }}
+        PR_NUMBER: ${{ steps.parse.outputs.pr_number }}
+      run: |
+        # Snapshot the existing plan comment so finalize.py can preserve the
+        # original `Triggered by @qailify plan …` line and append an edit-history
+        # entry. Claude rewrites the body during the patch, losing the footer.
+        plan_id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+          --paginate --jq \
+          '[.[] | select(.body | startswith("<!-- qailify:plan:v1 -->"))] | last | .id // empty')
+        if [ -n "$plan_id" ]; then
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$plan_id" --jq .body \
+            > /tmp/qailify-plan-pre-edit.md
+          echo "Captured plan $plan_id ($(wc -l < /tmp/qailify-plan-pre-edit.md) lines)"
+        else
+          echo "No existing plan comment to capture — edit_plan will fail in the prompt"
+        fi
+
     - name: Post status comment
       if: steps.parse.outputs.command == 'plan' || steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review'
       shell: bash

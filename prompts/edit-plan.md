@@ -30,6 +30,10 @@ Revise the existing plan comment in place.
 
 3. **Apply `$QAILIFY_EDIT_INSTRUCTIONS`** to the plan body:
    - Keep `<!-- qailify:plan:v1 -->` as line 1 and `## 🧪 QAIlify — QA Review Plan` as line 2.
+   - **Strip everything from `<!-- qailify:plan-footer:v1 -->` (inclusive) to
+     end-of-body before editing.** That section is the auto-generated trigger
+     line + edit history — finalize.py refreshes it after you patch. Do NOT
+     copy it into your revised body or write your own version of it.
    - Keep structure (Pre-flight / numbered sections / Acceptance).
    - Steps use `- **Step N.N** —` (no checkboxes). Acceptance items are plain bullets.
    - Keep untouched steps. Update / add / remove as instructed.
