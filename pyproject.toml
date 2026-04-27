@@ -1,0 +1,55 @@
+[tool.pytest.ini_options]
+# Tests live under tests/ and import the script modules directly. We add
+# `scripts/` to sys.path via conftest.py so `import common` resolves.
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["scripts"]
+branch = true
+omit = ["scripts/setup-demo-branches.sh", "scripts/lint.sh", "scripts/format.sh", "scripts/test.sh", "scripts/setup-dev.sh"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = [
+  "sample-app",
+  "demo",
+  ".github",
+]
+
+[tool.ruff.lint]
+# Default `E`/`F` (pyflakes + pycodestyle errors) plus useful extras.
+select = [
+  "E",    # pycodestyle errors
+  "F",    # pyflakes
+  "W",    # pycodestyle warnings
+  "I",    # isort
+  "B",    # flake8-bugbear
+  "UP",   # pyupgrade
+  "SIM",  # flake8-simplify
+  "RUF",  # ruff-specific
+]
+ignore = [
+  # Allow broad except — these are top-level resilience boundaries
+  # (Linear / gh CLI / GCS) where any failure should fall back gracefully.
+  "BLE001",
+  # Allow non-imperative docstring summaries.
+  "D",
+  # Long lines are common in formatted prose / GraphQL / heredocs.
+  "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Scripts use top-level constants and runtime env access freely.
+"scripts/*.py" = ["E402"]
