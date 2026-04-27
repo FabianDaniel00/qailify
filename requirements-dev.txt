@@ -2,5 +2,5 @@
 # `scripts/setup-dev.sh` to also pull the actionlint binary in one go.
 ruff==0.15.12
 yamllint==1.37.1
-pytest==8.4.2
+pytest==9.0.3
 pytest-cov==7.0.0
