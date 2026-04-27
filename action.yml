@@ -152,7 +152,12 @@ runs:
       run: python3 "$GITHUB_ACTION_PATH/scripts/parse_command.py"
 
     - id: app-token
+      # Both app-id + app-private-key required to mint an App token; otherwise
+      # we silently fall back to GITHUB_TOKEN below. continue-on-error so an
+      # invalid App config (revoked / wrong key / expired) degrades gracefully
+      # to github-actions[bot] instead of failing the whole run.
       if: steps.parse.outputs.command != 'none' && inputs.app-id != '' && inputs.app-private-key != ''
+      continue-on-error: true
       uses: actions/create-github-app-token@v1
       with:
         app-id: ${{ inputs.app-id }}

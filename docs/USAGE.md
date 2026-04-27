@@ -81,6 +81,28 @@ After a full `plan → review` cycle:
 - 1 Linear comment on the linked issue: full report with inline screenshots for
   any fail/warn step. Updated in place on re-runs.
 
+## Comment footers, edit history, and cost tracking
+
+Every QAIlify-posted comment carries a footer with the trigger info, this
+run's elapsed time, and this run's API cost. On top of that the **plan comment**
+accumulates four independent metadata sections that grow as you work:
+
+- **Triggered by** — the original `@qailify plan` line + initial cost.
+- **Edits** — one bullet per `@qailify edit_plan` run with its trigger, time,
+  and cost.
+- **Last reviewed** — link to the most recent QA report (Linear comment when
+  available, otherwise the PR review-reference comment), the user who triggered
+  the review, and that run's runtime + cumulative-to-date cost. Removed when
+  `@qailify edit_plan` rewrites the plan body, since the prior review no longer
+  applies.
+- **Cumulative API cost** — total spend across **every** QAIlify run on this PR
+  (plan + every edit + every review). The same total is also surfaced in the
+  PR review-reference comment and in the Linear/PR full report.
+
+Errors stack at most once: if Claude fails, finalize posts an error comment;
+the next valid trigger sweeps it (along with any `<!-- qailify:invalid:v1 -->`
+or `<!-- qailify:no-plan:v1 -->` reply) so the thread stays clean.
+
 ## Troubleshooting
 
 | Symptom                                                  | Likely cause                                                                                   |
@@ -90,3 +112,4 @@ After a full `plan → review` cycle:
 | Review fails with `ECONNREFUSED`                         | `start-app-cmd` didn't bring up the app. Check the `app log` tail at the end of the review job. |
 | Review skips all steps                                   | Plan body couldn't be parsed. Ensure the plan still has the `<!-- qailify:plan:v1 -->` marker. |
 | Screenshots missing from Linear                          | No `LINEAR_API_KEY` → bot falls back to `raw.githubusercontent.com` URLs which private-repo viewers in Linear can't load. Fix by providing the key. |
+| Comments post as `github-actions[bot]` despite App config | App-id or app-private-key invalid (revoked, malformed, expired). The action degrades to `github.token` automatically. Check the `app-token` step in the run logs to confirm. |

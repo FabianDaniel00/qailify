@@ -14,7 +14,6 @@ import sys
 
 from common import write_github_output
 
-
 VALID_EFFORTS = {"low", "normal", "high"}
 KNOWN_COMMANDS = {"plan", "edit_plan", "review"}
 
@@ -28,8 +27,7 @@ def _trigger_line(body: str) -> str:
 
 
 def _parse(body: str) -> tuple[str, str]:
-    m = re.match(r"\s*@qailify\b\s*(\S*)\s*(.*)",
-                 body, re.DOTALL | re.IGNORECASE)
+    m = re.match(r"\s*@qailify\b\s*(\S*)\s*(.*)", body, re.DOTALL | re.IGNORECASE)
     if not m:
         return "none", ""
     raw_cmd = m.group(1).lower()
@@ -51,9 +49,11 @@ def main() -> None:
 
     effort = (os.environ.get("EFFORT") or "normal").strip().lower()
     if effort not in VALID_EFFORTS:
-        print(f"Invalid effort {effort!r} — expected one of "
-              f"{sorted(VALID_EFFORTS)}. Falling back to 'normal'.",
-              file=sys.stderr)
+        print(
+            f"Invalid effort {effort!r} — expected one of "
+            f"{sorted(VALID_EFFORTS)}. Falling back to 'normal'.",
+            file=sys.stderr,
+        )
         effort = "normal"
 
     write_github_output(

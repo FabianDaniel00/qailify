@@ -11,9 +11,30 @@ QAIlify is a **reusable GitHub composite action** (no build artifact, no publish
 ## Common commands
 
 ```bash
-# YAML sanity-check the action / workflow before pushing (no project-wide linter)
+# YAML sanity-check the action / workflow before pushing
 python3 -c "import yaml; yaml.safe_load(open('action.yml')); print('OK')"
 python3 -c "import yaml; yaml.safe_load(open('.github/workflows/qailify.yml')); print('OK')"
+
+# One-shot install for everything below (creates .venv, installs ruff /
+# yamllint / pytest, downloads actionlint binary). Run once.
+scripts/setup-dev.sh
+
+# One-shot lint + format + test (mirrors .github/workflows/ci.yml).
+# Each auto-activates .venv/ if scripts/setup-dev.sh has run.
+scripts/lint.sh                             # ruff + yamllint + actionlint + markdownlint
+scripts/format.sh                           # auto-fix everything fixable, then run lint.sh
+scripts/test.sh                             # pytest + coverage report (90% threshold)
+# Each script also takes an optional name/pattern to scope, e.g.:
+#   scripts/lint.sh ruff
+#   scripts/format.sh markdown
+#   scripts/test.sh -k strip_section
+#   COVERAGE=html scripts/test.sh           # also write htmlcov/
+# Required toolchain: python3-venv, curl, npx (for markdownlint-cli2).
+# Configs:
+#   ruff       → pyproject.toml
+#   yamllint   → .yamllint.yml
+#   markdown   → .markdownlint.jsonc + .markdownlintignore
+#   pytest     → pyproject.toml [tool.pytest.ini_options] / [tool.coverage.*]
 
 # Materialize the two demo branches and push them
 scripts/setup-demo-branches.sh           # push
@@ -29,7 +50,7 @@ Releasing is a force-tag dance — see the "Releasing" section in [README.md](RE
 
 ## Architecture: how a single `@qailify` comment flows through
 
-The action.yml is a composite of ~15 sequential steps. The control flow is **`steps.parse.outputs.command`-gated** — every later step has an `if:` that checks the parsed command (`plan` | `edit_plan` | `review` | `invalid` | `none`) plus, for review/edit_plan, `steps.preflight.outputs.skip != 'true'`.
+The action.yml is a composite of ~21 sequential steps. The control flow is **`steps.parse.outputs.command`-gated** — every later step has an `if:` that checks the parsed command (`plan` | `edit_plan` | `review` | `invalid` | `none`) plus, for review/edit_plan, `steps.preflight.outputs.skip != 'true'`.
 
 ```
 issue_comment → parse_command.py ─┬─► invalid  ─► post_invalid.py ─► (stop)
@@ -71,14 +92,21 @@ QAIlify finds and updates comments using `<!-- qailify:*:v1 -->` markers in the 
 | `qailify:status:v1` | post_status.py | Status comment for plan / edit_plan ("working on it" → success footer). |
 | `qailify:status:done:v1` | edit_plan prompt | Replaces the status comment after edit_plan succeeds. |
 | `qailify:review:v1` | post_status.py + finalize.py | Review status comment. **Reused across re-runs** — find_existing_review_comment patches in place to avoid stacking. Also used as the marker on Linear-side comments. |
-| `qailify:invalid:v1` | post_invalid.py | "Unknown command" reply. Swept by post_status.py on the next valid trigger. |
-| `qailify:no-plan:v1` | preflight.py | "No plan found" reply for review/edit_plan. Swept by post_status.py on the next valid trigger. |
-| `qailify:error:v1` | finalize.py error_body | Error footer when Claude fails. |
-| `qailify:plan-footer:v1` / `qailify:plan-edits:v1` / `qailify:plan-reviewed:v1` | finalize.py + edit_plan prompt | Three independent footer sections on the plan comment so the original `@qailify plan` trigger info, the edit history, and the latest review link can each be added/refreshed/dropped without disturbing the others. |
+| `qailify:invalid:v1` | post_invalid.py | "Unknown command" reply. Swept on the next valid trigger by every "first response" path (`sweep_stale_response_comments`). |
+| `qailify:no-plan:v1` | preflight.py | "No plan found" reply for review/edit_plan. Same sweep semantics as `invalid`. |
+| `qailify:error:v1` | finalize.py error_body | Error footer when Claude fails. **Swept on the next trigger** so only the latest error stays — no stacking. |
+| `qailify:plan-footer:v1` / `qailify:plan-edits:v1` / `qailify:plan-reviewed:v1` / `qailify:plan-totals:v1` | finalize.py + edit_plan prompt | Four independent footer sections on the plan comment: (1) original `@qailify plan` trigger info, (2) edit history, (3) latest review link, (4) cumulative API cost across every QAIlify run on this PR. Each can be added/refreshed/dropped independently. The plan-totals total is also surfaced in the Last reviewed block, the QA Review Complete comment, and the Linear/PR review report. |
 
-`scripts/common.py` centralizes the helpers: `find_comment_by_marker`, `sweep_marker_comments`, `delete_comment_safe`, plus `footer_block` / `plan_footer_block` / `plan_edit_entry` / `plan_reviewed_block` for the assorted footer variants. Use these — don't reinvent the gh-api JSON wiring inline.
+`scripts/common.py` centralizes the helpers:
 
-The plan footer is split into three markered sections specifically because `edit_plan` rewrites the plan body but must preserve the original `Triggered by …` line and the edit-history list. `action.yml` snapshots the pre-edit body to `/tmp/qailify-plan-pre-edit.md` before invoking Claude so finalize.py can rebuild the footer correctly.
+- **Comment-finding & sweeping**: `find_comment_by_marker`, `sweep_marker_comments`, `sweep_stale_response_comments` (called by post_status / post_invalid / preflight to drop stale invalid/no-plan/error replies on every fresh trigger), `delete_comment_safe`.
+- **Footer rendering**: `footer_block(total_usd=...)` for status/Linear comments, `plan_footer_block` for the initial plan footer, `plan_edit_entry` for edit-history bullets, `plan_reviewed_block(total_usd=...)` for the Last reviewed link.
+- **Plan-comment surgery**: `strip_section(body, marker)` removes one named section while keeping subsequent sections (used to drop stale plan-reviewed without disturbing plan-totals); `strip_from_marker(body, marker)` drops everything from the marker to end (used to rebuild the entire footer region). The four-section footer spec lives in `ALL_SECTION_MARKERS`.
+- **Cost tracking**: `cost_usd()` returns this run's API cost as a float; `update_cumulative_cost(plan_id, increment_usd)` bumps the plan-totals section atomically and returns the new total. The plan comment is the single source of truth for cumulative cost — every successful finalize bumps it.
+
+Use these helpers — don't reinvent the gh-api JSON wiring inline.
+
+The plan footer is split into four markered sections specifically because `edit_plan` rewrites the plan body but must preserve the original `Triggered by …` line, the edit-history list, and the cumulative cost. `action.yml` snapshots the pre-edit body to `/tmp/qailify-plan-pre-edit.md` before invoking Claude so finalize.py can rebuild the footer correctly. After `@qailify edit_plan` rewrites the plan body, finalize.py drops the now-stale plan-reviewed section (the plan changed → the prior review no longer applies) but keeps plan-totals.
 
 ## Prompts are part of the API
 

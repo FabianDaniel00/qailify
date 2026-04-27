@@ -4,7 +4,8 @@ Two demo PRs let you watch QAIlify do its thing against a real app, end-to-end.
 
 ## Prereqs
 
-- [`docs/SETUP.md`](SETUP.md) completed (secrets + Claude GitHub app installed).
+- [`docs/SETUP.md`](SETUP.md) completed — at minimum the workflow file plus the
+  `ANTHROPIC_API_KEY` secret. Linear and the branded-comments App are optional.
 - A Linear workspace with the GitHub integration active, and an issue to link (or
   skip Linear entirely — the bot will fall back to inlining the report on the PR).
 
