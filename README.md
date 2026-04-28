@@ -3,9 +3,10 @@
 Automated QA review for GitHub pull requests — powered by [Claude Code](https://code.claude.com/) +
 [Playwright MCP](https://github.com/microsoft/playwright-mcp) + Linear.
 
-Tag `@qailify` on a PR and the bot reads the diff, the linked Linear ticket, and
-the discussion; drafts a step-by-step QA plan; drives a real browser through
-that plan; and posts the results — screenshots included — back to Linear and the PR.
+Tag `@qailify` (or the installed App's `@qailify[bot]` handle) on a PR and the
+bot reads the diff, the linked Linear ticket, and the discussion; drafts a
+step-by-step QA plan; drives a real browser through that plan; and posts the
+results — screenshots included — back to Linear and the PR.
 
 ## The flow
 
@@ -47,7 +48,9 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
           start-app-cmd:     ${{ secrets.START_APP_CMD }}
-          # Optional — brand comments as your own GitHub App instead of github-actions[bot]:
+          app-login-prompt:  "Sign in with the QA test user before reviewing."
+          # Optional — brand comments as your own GitHub App instead of github-actions[bot].
+          # Composite actions still need app credentials to mint an installation token:
           # app-id:          ${{ secrets.QAILIFY_APP_ID }}
           # app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
 ```
@@ -70,6 +73,7 @@ See the full input list in [`action.yml`](action.yml).
 ├── scripts/
 │   ├── common.py                       # shared helpers (markers, cost, gh)
 │   ├── parse_command.py                # parses "@qailify <cmd> <args>"
+│   ├── collect_context.py              # compacts PR + Linear context before Claude
 │   ├── preflight.py                    # short-circuit review/edit_plan if no plan
 │   ├── post_status.py                  # "working on it" comment
 │   ├── post_invalid.py                 # "unknown command" reply with help text
@@ -119,7 +123,8 @@ scripts/lint.sh        # mirror CI lint: ruff check + ruff format --check + yaml
 scripts/test.sh        # mirror CI tests: pytest with coverage report
 ```
 
-`lint.sh` / `format.sh` accept an optional tool name (`ruff`, `yamllint`,
+`lint.sh` / `format.sh` run Ruff over both `scripts/` and `tests/` so local
+checks match CI. They accept an optional tool name (`ruff`, `yamllint`,
 `actionlint`, `markdown`); `test.sh` forwards extra args to pytest
 (`scripts/test.sh -k strip_section`, etc.). Configs live in
 [pyproject.toml](pyproject.toml) (ruff + pytest + coverage),

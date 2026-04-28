@@ -41,6 +41,14 @@ inputs:
     required: false
     default: http://localhost:3000
 
+  app-login-prompt:
+    description: |
+      Optional instructions for logging into the app before `@qailify review`
+      runs the plan. Include the test username/password and any special steps.
+      When empty, QAIlify assumes the app does not require login.
+    required: false
+    default: ""
+
   stack:
     description: |
       Runtime family to install for the app under test (review only). One of:
@@ -158,10 +166,14 @@ runs:
       # to github-actions[bot] instead of failing the whole run.
       if: steps.parse.outputs.command != 'none' && inputs.app-id != '' && inputs.app-private-key != ''
       continue-on-error: true
-      uses: actions/create-github-app-token@v1
+      uses: actions/create-github-app-token@v3
       with:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.app-private-key }}
+        permission-issues: write
+        permission-pull-requests: write
+        permission-contents: write
+        permission-actions: read
 
     - name: Delete trigger comment
       if: steps.parse.outputs.command != 'none' && github.event.comment.id != ''
@@ -235,6 +247,17 @@ runs:
         QAILIFY_COMMENTER: ${{ steps.parse.outputs.commenter }}
         QAILIFY_TRIGGER:   ${{ steps.parse.outputs.trigger }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/post_status.py"
+
+    - name: Collect PR and Linear context
+      if: (steps.parse.outputs.command == 'plan') || ((steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review') && steps.preflight.outputs.skip != 'true')
+      shell: bash
+      env:
+        GH_TOKEN:          ${{ steps.app-token.outputs.token || github.token }}
+        COMMAND:           ${{ steps.parse.outputs.command }}
+        PR_NUMBER:         ${{ steps.parse.outputs.pr_number }}
+        LINEAR_API_KEY:    ${{ inputs.linear-api-key }}
+        QAILIFY_COMMENTER: ${{ steps.parse.outputs.commenter }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/collect_context.py"
 
     # --- review-only: checkout PR code, install runtimes, boot the app, install playwright ---
     - name: Checkout PR head (review)
@@ -342,6 +365,9 @@ runs:
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_PLAN_PROMPT:       ${{ steps.parse.outputs.args }}
         QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
+        QAILIFY_CONTEXT_MD:        /tmp/qailify-context.md
+        QAILIFY_CONTEXT_JSON:      /tmp/qailify-context.json
+        QAILIFY_APP_LOGIN_PROMPT:  ${{ inputs.app-login-prompt }}
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -351,7 +377,7 @@ runs:
         claude_args: |
           --model ${{ inputs.model }}
           --max-turns ${{ steps.parse.outputs.effort == 'low' && '10' || steps.parse.outputs.effort == 'high' && '28' || '18' }}
-          --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
+          --allowedTools "Bash,Read,Grep,Glob,Write"
 
     - name: Run Claude (edit_plan)
       id: claude_edit
@@ -365,6 +391,9 @@ runs:
         QAILIFY_EDIT_INSTRUCTIONS: ${{ steps.parse.outputs.args }}
         QAILIFY_STATUS_COMMENT_ID: ${{ env.QAILIFY_STATUS_COMMENT_ID }}
         QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
+        QAILIFY_CONTEXT_MD:        /tmp/qailify-context.md
+        QAILIFY_CONTEXT_JSON:      /tmp/qailify-context.json
+        QAILIFY_PLAN_CURRENT:      /tmp/qailify-plan-current.md
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -374,7 +403,7 @@ runs:
         claude_args: |
           --model ${{ inputs.model }}
           --max-turns ${{ steps.parse.outputs.effort == 'low' && '8' || steps.parse.outputs.effort == 'high' && '18' || '12' }}
-          --allowedTools "Bash,Read,Grep,Glob,WebFetch,mcp__github"
+          --allowedTools "Bash,Read,Grep,Glob,Write"
 
     - name: Run Claude (review)
       id: claude_review
@@ -390,6 +419,10 @@ runs:
         QAILIFY_BROWSERS:          ${{ inputs.browsers }}
         QAILIFY_CHECK_RESPONSIVE:  ${{ inputs.check-responsive }}
         QAILIFY_EFFORT:            ${{ steps.parse.outputs.effort }}
+        QAILIFY_CONTEXT_MD:        /tmp/qailify-context.md
+        QAILIFY_CONTEXT_JSON:      /tmp/qailify-context.json
+        QAILIFY_PLAN_CURRENT:      /tmp/qailify-plan-current.md
+        QAILIFY_APP_LOGIN_PROMPT:  ${{ inputs.app-login-prompt }}
         LINEAR_API_KEY:            ${{ inputs.linear-api-key }}
       with:
         anthropic_api_key: ${{ inputs.anthropic-api-key }}
@@ -400,7 +433,7 @@ runs:
           --model ${{ inputs.model }}
           --max-turns ${{ steps.parse.outputs.effort == 'low' && '50' || steps.parse.outputs.effort == 'high' && '180' || '100' }}
           --mcp-config /tmp/qailify-mcp-config.json
-          --allowedTools "Bash,Read,Grep,Glob,Write,WebFetch,mcp__playwright,mcp__github"
+          --allowedTools "Bash,Read,Grep,Glob,Write,mcp__playwright"
 
     - name: Finalize
       if: always() && ((steps.parse.outputs.command == 'plan') || ((steps.parse.outputs.command == 'edit_plan' || steps.parse.outputs.command == 'review') && steps.preflight.outputs.skip != 'true'))

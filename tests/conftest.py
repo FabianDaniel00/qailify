@@ -53,4 +53,5 @@ def common_module(env):
     if "common" in sys.modules:
         return importlib.reload(sys.modules["common"])
     import common  # noqa: F401
+
     return sys.modules["common"]

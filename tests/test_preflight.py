@@ -15,6 +15,7 @@ def pf(env, tmp_path, monkeypatch):
     if "preflight" in sys.modules:
         return importlib.reload(sys.modules["preflight"])
     import preflight  # noqa: F401
+
     return sys.modules["preflight"]
 
 
@@ -34,8 +35,7 @@ def test_preflight_short_circuits_when_no_plan(pf, env, monkeypatch, tmp_path):
     env.setenv("COMMENTER", "alice")
     monkeypatch.setattr(pf, "find_comment_by_marker", lambda pr, m, **kw: "")
     swept = []
-    monkeypatch.setattr(pf, "sweep_stale_response_comments",
-                        lambda pr: swept.append(pr))
+    monkeypatch.setattr(pf, "sweep_stale_response_comments", lambda pr: swept.append(pr))
     posts = []
     monkeypatch.setattr(pf, "post_comment", lambda pr, b: posts.append((pr, b)) or "1")
     pf.main()

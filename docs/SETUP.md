@@ -26,6 +26,7 @@ jobs:
           linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
           start-app-cmd:     ${{ secrets.START_APP_CMD }}
           app-url:           http://localhost:3000
+          app-login-prompt:  "Sign in with the QA test user before reviewing."
 ```
 
 ## Action inputs — full reference
@@ -36,6 +37,7 @@ jobs:
 | `linear-api-key`   |          | `""`                    | Linear personal API key. Without it, the full QA report lands inline on the PR instead of the linked Linear ticket.                                                                          |
 | `start-app-cmd`    |          | `""`                    | Shell command that boots the app under test before `@qailify review`. Runs in the PR root. Example: `cd sample-app && npm ci && npm run build && npm run start -- -p 3000`. Plan/edit_plan don't need it. |
 | `app-url`          |          | `http://localhost:3000` | URL that must become reachable before the review starts. Point it at `localhost` after `start-app-cmd` binds a port, or at a preview-deployment URL if you leave `start-app-cmd` empty.       |
+| `app-login-prompt` |          | `""`                    | Optional login instructions for `@qailify review`. Include the test username/password and steps to sign in. Empty means no login is required. |
 | `stack`            |          | `node`                  | Runtime family to install for the app under test (review only). One of `node`, `rails`, `phoenix`, `other`. Node is always installed regardless — Playwright MCP needs it. Pin versions via the `*-version` inputs. See "Stacks beyond the defaults" below. |
 | `node-version`     |          | `20`                    | Node version installed by `setup-node` (always). Accepts anything `setup-node` does — `lts/*`, `20.x`, `20.11.0`, etc. |
 | `ruby-version`     |          | `3.3`                   | Ruby version installed by `setup-ruby` when `stack: rails`. Ignored otherwise. |
@@ -144,6 +146,16 @@ GitHub App (custom name + avatar):
        app-id:          ${{ secrets.QAILIFY_APP_ID }}
        app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
    ```
+
+QAIlify can be triggered with either `@qailify` or `@qailify[bot]` when your App
+uses that slug. Installing the App alone is not enough for a composite action to
+post as that App: the workflow still needs `app-id` and `app-private-key` so
+`actions/create-github-app-token` can mint an installation token inside the
+runner. If those credentials are missing, invalid, or the App is not installed
+on the repository, QAIlify falls back to `github-actions[bot]`.
+
+An install-only branded flow would require a hosted QAIlify service or token
+broker that owns the App private key outside the consuming repository.
 
 ## 5. Verify
 

@@ -13,6 +13,7 @@ def pi(env):
     if "post_invalid" in sys.modules:
         return importlib.reload(sys.modules["post_invalid"])
     import post_invalid  # noqa: F401
+
     return sys.modules["post_invalid"]
 
 
@@ -20,8 +21,7 @@ def test_post_invalid_sweeps_then_posts(pi, env, monkeypatch):
     env.setenv("PR_NUMBER", "42")
     env.setenv("COMMENTER", "alice")
     swept = []
-    monkeypatch.setattr(pi, "sweep_stale_response_comments",
-                        lambda pr: swept.append(pr))
+    monkeypatch.setattr(pi, "sweep_stale_response_comments", lambda pr: swept.append(pr))
     posts = []
     monkeypatch.setattr(pi, "post_comment", lambda pr, b: posts.append((pr, b)) or "1")
     pi.main()

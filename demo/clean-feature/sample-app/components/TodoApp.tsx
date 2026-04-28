@@ -9,6 +9,9 @@ type Todo = {
 };
 
 const STORAGE_KEY = 'qailify.sample.todos.v1';
+const AUTH_KEY = 'qailify.sample.auth.v1';
+const DEMO_EMAIL = 'demo@qailify.dev';
+const DEMO_PASSWORD = 'qailify-demo';
 
 const seed: Todo[] = [
   { id: 's1', text: 'Try out QAIlify on this repo', done: false },
@@ -34,13 +37,29 @@ function save(todos: Todo[]) {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
 }
 
+function loadAuth(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.localStorage.getItem(AUTH_KEY) === 'true';
+}
+
+function saveAuth(value: boolean) {
+  if (typeof window === 'undefined') return;
+  if (value) window.localStorage.setItem(AUTH_KEY, 'true');
+  else window.localStorage.removeItem(AUTH_KEY);
+}
+
 export default function TodoApp() {
   const [todos, setTodos] = useState<Todo[]>(seed);
   const [draft, setDraft] = useState('');
   const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
 
   useEffect(() => {
     setTodos(load());
+    setAuthenticated(loadAuth());
     setReady(true);
   }, []);
 
@@ -72,8 +91,63 @@ export default function TodoApp() {
   const remaining = todos.filter((t) => !t.done).length;
   const completedCount = todos.length - remaining;
 
+  const login = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (email.trim() === DEMO_EMAIL && password === DEMO_PASSWORD) {
+      saveAuth(true);
+      setAuthenticated(true);
+      setLoginError('');
+      setPassword('');
+      return;
+    }
+    setLoginError('Use the demo QA credentials.');
+  };
+
+  const logout = () => {
+    saveAuth(false);
+    setAuthenticated(false);
+    setEmail('');
+    setPassword('');
+  };
+
+  if (!authenticated) {
+    return (
+      <form className='login-form' onSubmit={login}>
+        <label>
+          Email
+          <input
+            type='email'
+            autoComplete='username'
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <label>
+          Password
+          <input
+            type='password'
+            autoComplete='current-password'
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        {loginError && <p className='login-error'>{loginError}</p>}
+        <button type='submit' className='primary'>
+          Sign in
+        </button>
+      </form>
+    );
+  }
+
   return (
     <>
+      <div className='user-bar'>
+        <span>Signed in as Demo QA</span>
+        <button type='button' onClick={logout}>
+          Sign out
+        </button>
+      </div>
+
       <form className='new-todo' onSubmit={add}>
         <input
           type='text'

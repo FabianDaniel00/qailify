@@ -36,6 +36,9 @@ MESSAGES = {
 }
 
 REVIEW_MARKER = "<!-- qailify:review:v1 -->"
+SPINNER_URL = (
+    "https://raw.githubusercontent.com/FabianDaniel00/qailify/main/assets/qailify-spinner.svg"
+)
 
 
 def main() -> None:
@@ -48,6 +51,7 @@ def main() -> None:
     marker = REVIEW_MARKER if command == "review" else "<!-- qailify:status:v1 -->"
     body = (
         f"{marker}\n"
+        f'<img src="{SPINNER_URL}" width="18" height="18" alt="Loading" />\n\n'
         f"## {title}\n\n"
         f"{detail}\n\n"
         f"[View running workflow]({run_url()})"

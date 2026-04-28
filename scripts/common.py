@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 
+CONTEXT_JSON_PATH = "/tmp/qailify-context.json"
+
 
 def repo() -> str:
     return os.environ["GITHUB_REPOSITORY"]
@@ -141,6 +143,43 @@ STALE_RESPONSE_MARKERS = (
     "<!-- qailify:no-plan:v1 -->",
     "<!-- qailify:error:v1 -->",
 )
+
+
+def read_context_json(path: str = CONTEXT_JSON_PATH) -> dict:
+    """Read the compact context file generated before Claude runs."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except Exception as e:
+        print(f"context read failed: {e}", file=sys.stderr)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+GITHUB_MENTION_RE = re.compile(r"(?<![\w/])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)")
+
+
+def linearize_github_mentions(text: str, context: dict | None = None) -> str:
+    """Replace known GitHub @mentions with Linear profile URLs for Linear posts.
+
+    Linear converts plain profile URLs in Markdown into native user mentions.
+    Unknown users intentionally stay as GitHub @mentions.
+    """
+    context = context if context is not None else read_context_json()
+    mention_map = (context.get("linear") or {}).get("mention_map") or {}
+    if not isinstance(mention_map, dict) or not mention_map:
+        return text
+    normalized = {str(k).lower(): str(v) for k, v in mention_map.items() if v}
+
+    def repl(match: re.Match[str]) -> str:
+        login = match.group(1)
+        if login.lower().startswith("qailify"):
+            return match.group(0)
+        return normalized.get(login.lower(), match.group(0))
+
+    return GITHUB_MENTION_RE.sub(repl, text)
 
 
 def plan_footer_block() -> str:

@@ -9,29 +9,38 @@ import pytest
 def parse_command(env):
     import importlib
     import sys
+
     if "parse_command" in sys.modules:
         return importlib.reload(sys.modules["parse_command"])
     import parse_command  # noqa: F401
+
     return sys.modules["parse_command"]
 
 
 # ---- _parse -------------------------------------------------------------
 
-@pytest.mark.parametrize("body,expected", [
-    ("@qailify plan", ("plan", "")),
-    ("@qailify plan focus on a11y", ("plan", "focus on a11y")),
-    ("@qailify edit_plan tighten the keyboard checks",
-     ("edit_plan", "tighten the keyboard checks")),
-    ("@qailify review", ("review", "")),
-    ("@QAILIFY review", ("review", "")),  # case-insensitive
-    ("  @qailify  plan  guidance  ", ("plan", "guidance")),  # leading whitespace
-    ("@qailify edit_plan", ("invalid", "")),  # no instructions
-    ("@qailify foo", ("invalid", "")),  # unknown command (no args after)
-    ("@qailify foo bar baz", ("invalid", "bar baz")),  # unknown command + tail
-    ("@qailify", ("invalid", "")),  # bare trigger
-    ("hello world", ("none", "")),  # no @qailify
-    ("", ("none", "")),  # empty
-])
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("@qailify plan", ("plan", "")),
+        ("@qailify plan focus on a11y", ("plan", "focus on a11y")),
+        ("@qailify[bot] plan focus on a11y", ("plan", "focus on a11y")),
+        (
+            "@qailify edit_plan tighten the keyboard checks",
+            ("edit_plan", "tighten the keyboard checks"),
+        ),
+        ("@qailify review", ("review", "")),
+        ("@QAILIFY review", ("review", "")),  # case-insensitive
+        ("  @qailify  plan  guidance  ", ("plan", "guidance")),  # leading whitespace
+        ("@qailify edit_plan", ("invalid", "")),  # no instructions
+        ("@qailify foo", ("invalid", "")),  # unknown command (no args after)
+        ("@qailify foo bar baz", ("invalid", "bar baz")),  # unknown command + tail
+        ("@qailify", ("invalid", "")),  # bare trigger
+        ("hello world", ("none", "")),  # no @qailify
+        ("", ("none", "")),  # empty
+    ],
+)
 def test_parse_variants(parse_command, body, expected):
     assert parse_command._parse(body) == expected
 
@@ -44,6 +53,7 @@ def test_parse_multiline_body(parse_command):
 
 
 # ---- _trigger_line ------------------------------------------------------
+
 
 def test_trigger_line_finds_first_match(parse_command):
     body = "Heads up team:\n@qailify review\nthanks"
@@ -59,11 +69,16 @@ def test_trigger_line_case_insensitive(parse_command):
     assert parse_command._trigger_line("@QAILIFY review") == "@QAILIFY review"
 
 
+def test_trigger_line_accepts_bot_suffix(parse_command):
+    assert parse_command._trigger_line("@qailify[bot] review") == "@qailify[bot] review"
+
+
 def test_trigger_line_no_match(parse_command):
     assert parse_command._trigger_line("nothing here") == ""
 
 
 # ---- main() outputs -----------------------------------------------------
+
 
 def test_main_writes_outputs(parse_command, env, tmp_path):
     out = tmp_path / "out"

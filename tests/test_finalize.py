@@ -19,10 +19,12 @@ def fz(env):
     if "finalize" in sys.modules:
         return importlib.reload(sys.modules["finalize"])
     import finalize  # noqa: F401
+
     return sys.modules["finalize"]
 
 
 # ---- error_body --------------------------------------------------------
+
 
 def test_error_body_minimal(fz):
     out = fz.error_body("plan", "alice", "")
@@ -65,16 +67,19 @@ def test_error_body_includes_failed_after(fz, env):
 
 # ---- _find_plan_comment ------------------------------------------------
 
+
 def test_find_plan_comment(fz, env, monkeypatch):
     env.setenv("PR_NUMBER", "42")
     monkeypatch.setattr(
-        fz, "find_comment_by_marker",
+        fz,
+        "find_comment_by_marker",
         lambda pr, marker, **kw: "555" if pr == "42" and kw.get("startswith") else "",
     )
     assert fz._find_plan_comment() == "555"
 
 
 # ---- _stamp_plan_initial_footer ----------------------------------------
+
 
 def test_stamp_plan_initial_footer_skips_when_empty(fz, monkeypatch, capsys):
     monkeypatch.setattr(fz, "plan_footer_block", lambda: "")
@@ -93,13 +98,108 @@ def test_stamp_plan_initial_footer_appends(fz, monkeypatch):
 
 def test_stamp_plan_initial_footer_swallows_errors(fz, monkeypatch, capsys):
     monkeypatch.setattr(fz, "plan_footer_block", lambda: "footer")
-    monkeypatch.setattr(fz, "get_comment_body",
-                        lambda cid: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(
+        fz, "get_comment_body", lambda cid: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
     fz._stamp_plan_initial_footer("123")  # no raise
     assert "plan footer stamp failed" in capsys.readouterr().err
 
 
+# ---- plan patching from Claude output files -----------------------------
+
+
+def test_patch_plan_from_file_patches_status_and_deletes_duplicates(fz, env, monkeypatch, tmp_path):
+    env.setenv("PR_NUMBER", "42")
+    plan = tmp_path / "plan.md"
+    plan.write_text(f"{fz.PLAN_MARKER}\n## 🧪 QAIlify — QA Review Plan")
+    monkeypatch.setattr(fz, "PLAN_OUTPUT_PATH", str(plan))
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    deleted = []
+    monkeypatch.setattr(
+        fz, "_delete_duplicate_plan_comments", lambda pr, keep: deleted.append((pr, keep))
+    )
+    assert fz._patch_plan_from_file("123") is True
+    assert patches == [("123", plan.read_text().strip())]
+    assert deleted == [("42", "123")]
+
+
+def test_patch_edit_plan_from_file_patches_plan_and_status(fz, env, monkeypatch, tmp_path):
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    plan = tmp_path / "updated.md"
+    plan.write_text(f"{fz.PLAN_MARKER}\n## 🧪 QAIlify — QA Review Plan\nupdated")
+    monkeypatch.setattr(fz, "PLAN_UPDATED_OUTPUT_PATH", str(plan))
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    assert fz._patch_edit_plan_from_file("777") is True
+    assert patches[0] == ("999", plan.read_text().strip())
+    assert patches[1][0] == "777"
+    assert "plan updated" in patches[1][1]
+
+
+def test_delete_duplicate_plan_comments(fz, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if "DELETE" in cmd:
+            return _FakeRun(returncode=0)
+        return _FakeRun(stdout="111\n222\n")
+
+    monkeypatch.setattr(fz.subprocess, "run", fake_run)
+    fz._delete_duplicate_plan_comments("42", "222")
+    assert any("issues/comments/111" in " ".join(cmd) for cmd in calls)
+    assert not any("issues/comments/222" in " ".join(cmd) for cmd in calls)
+
+
+def test_delete_duplicate_plan_comments_failure_and_empty_keep(fz, monkeypatch, capsys):
+    calls = []
+
+    def fail_run(cmd, **kw):
+        calls.append(cmd)
+        out = _FakeRun(returncode=1)
+        out.stderr = "bad"
+        return out
+
+    monkeypatch.setattr(
+        fz.subprocess,
+        "run",
+        fail_run,
+    )
+    fz._delete_duplicate_plan_comments("42", "")
+    assert calls == []
+    fz._delete_duplicate_plan_comments("42", "123")
+    assert "duplicate plan lookup failed" in capsys.readouterr().err
+
+
+def test_patch_plan_from_file_rejects_invalid_marker(fz, monkeypatch, tmp_path):
+    plan = tmp_path / "plan.md"
+    plan.write_text("bad")
+    monkeypatch.setattr(fz, "PLAN_OUTPUT_PATH", str(plan))
+    with pytest.raises(RuntimeError):
+        fz._patch_plan_from_file("123")
+
+
+def test_patch_edit_plan_from_file_missing_and_invalid(fz, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(fz, "PLAN_UPDATED_OUTPUT_PATH", str(tmp_path / "missing.md"))
+    assert fz._patch_edit_plan_from_file("777") is False
+
+    plan = tmp_path / "updated.md"
+    plan.write_text("bad")
+    monkeypatch.setattr(fz, "PLAN_UPDATED_OUTPUT_PATH", str(plan))
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "")
+    assert fz._patch_edit_plan_from_file("777") is False
+    assert "no plan comment" in capsys.readouterr().out
+
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
+    with pytest.raises(RuntimeError):
+        fz._patch_edit_plan_from_file("777")
+
+
 # ---- _stamp_simple_footer ----------------------------------------------
+
 
 def test_stamp_simple_footer_skips_when_no_id(fz, monkeypatch):
     patches = []
@@ -127,6 +227,7 @@ def test_stamp_simple_footer_appends(fz, monkeypatch):
 
 
 # ---- _post_error_and_exit ----------------------------------------------
+
 
 def test_post_error_and_exit_patches_existing(fz, env, monkeypatch):
     env.setenv("COMMENTER", "alice")
@@ -157,6 +258,7 @@ def test_post_error_and_exit_posts_fresh_when_no_status(fz, env, monkeypatch):
 
 # ---- _stamp_review_link_on_plan ----------------------------------------
 
+
 def test_stamp_review_link_no_plan_id_skips(fz, monkeypatch, capsys):
     fz._stamp_review_link_on_plan("", "https://x", "https://pr#1")
     assert "no plan comment found" in capsys.readouterr().out
@@ -169,14 +271,10 @@ def test_stamp_review_link_no_link_skips(fz, monkeypatch, capsys):
 
 def test_stamp_review_link_prefers_linear(fz, monkeypatch):
     patches = []
-    body = (
-        "[plan]\n\n"
-        f"{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
-    )
+    body = f"[plan]\n\n{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
     monkeypatch.setattr(fz, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
-    fz._stamp_review_link_on_plan("123", "https://linear.app/x", "https://pr#1",
-                                   total_usd=0.42)
+    fz._stamp_review_link_on_plan("123", "https://linear.app/x", "https://pr#1", total_usd=0.42)
     assert "linear.app" in patches[0][1]
     assert "QA review on Linear" in patches[0][1]
     # Plan-totals (the literal body we set up) stays at the very end.
@@ -214,6 +312,7 @@ def test_stamp_review_link_replaces_existing(fz, monkeypatch):
 
 # ---- _append_plan_edit_entry -------------------------------------------
 
+
 def _setup_edit_entry_test(fz, monkeypatch, *, pre_edit=None, current_body="[plan body]"):
     """Stub out env, plan_edit_entry, _find_plan_comment, file IO, and gh calls.
     Returns the list that captures patch_comment(cid, body) calls."""
@@ -230,8 +329,10 @@ def _setup_edit_entry_test(fz, monkeypatch, *, pre_edit=None, current_body="[pla
         def fake_open(path, *args, **kw):
             if str(path) == fz.PLAN_PRE_EDIT_PATH:
                 from io import StringIO
+
                 return StringIO(pre_edit)
             return real_open(path, *args, **kw)
+
         monkeypatch.setattr("builtins.open", fake_open)
     patches = []
     monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -243,8 +344,12 @@ def test_append_edit_entry_first_edit_creates_section(fz, monkeypatch):
         "<!-- qailify:plan:v1 -->\n## QA Plan\nbody\n\n---\n"
         f"{fz.PLAN_FOOTER_MARKER}\n_Triggered by @alice · API cost: $0.05_"
     )
-    patches = _setup_edit_entry_test(fz, monkeypatch, pre_edit=pre_edit,
-                                     current_body="<!-- qailify:plan:v1 -->\n## QA Plan\nedited body")
+    patches = _setup_edit_entry_test(
+        fz,
+        monkeypatch,
+        pre_edit=pre_edit,
+        current_body="<!-- qailify:plan:v1 -->\n## QA Plan\nedited body",
+    )
     fz._append_plan_edit_entry()
     assert len(patches) == 1
     body = patches[0][1]
@@ -261,8 +366,9 @@ def test_append_edit_entry_subsequent_edit_appends_bullet(fz, monkeypatch):
         f"{fz.PLAN_FOOTER_MARKER}\n_Triggered by @alice · API cost: $0.05_\n\n"
         f"{fz.PLAN_EDITS_MARKER}\n**Edits:**\n- @alice: `@qailify edit_plan first`"
     )
-    patches = _setup_edit_entry_test(fz, monkeypatch, pre_edit=pre_edit,
-                                     current_body="<!-- qailify:plan:v1 -->\nbody")
+    patches = _setup_edit_entry_test(
+        fz, monkeypatch, pre_edit=pre_edit, current_body="<!-- qailify:plan:v1 -->\nbody"
+    )
     fz._append_plan_edit_entry()
     body = patches[0][1]
     assert "@alice: `@qailify edit_plan first`" in body
@@ -278,8 +384,9 @@ def test_append_edit_entry_drops_stale_review_keeps_totals(fz, monkeypatch):
         f"{fz.PLAN_REVIEWED_MARKER}\n**Last reviewed:** [old](url)\n\n"
         f"{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
     )
-    patches = _setup_edit_entry_test(fz, monkeypatch, pre_edit=pre_edit,
-                                     current_body="<!-- qailify:plan:v1 -->\nedited")
+    patches = _setup_edit_entry_test(
+        fz, monkeypatch, pre_edit=pre_edit, current_body="<!-- qailify:plan:v1 -->\nedited"
+    )
     fz._append_plan_edit_entry()
     body = patches[0][1]
     assert fz.PLAN_REVIEWED_MARKER not in body  # dropped
@@ -289,8 +396,7 @@ def test_append_edit_entry_drops_stale_review_keeps_totals(fz, monkeypatch):
 
 def test_append_edit_entry_legacy_plan_no_pre_edit(fz, monkeypatch, capsys):
     """No /tmp file: fall back to a fresh empty footer."""
-    patches = _setup_edit_entry_test(fz, monkeypatch, pre_edit=None,
-                                     current_body="[plan body]")
+    patches = _setup_edit_entry_test(fz, monkeypatch, pre_edit=None, current_body="[plan body]")
     fz._append_plan_edit_entry()
     body = patches[0][1]
     assert "Original `@qailify plan` trigger info unavailable" in body
@@ -324,6 +430,7 @@ def test_append_edit_entry_skipped_when_no_plan(fz, monkeypatch, capsys):
 
 # ---- _linear_graphql ---------------------------------------------------
 
+
 class _FakeRun:
     def __init__(self, stdout="", returncode=0):
         self.stdout, self.returncode = stdout, returncode
@@ -331,14 +438,16 @@ class _FakeRun:
 
 
 def test_linear_graphql_success(fz, monkeypatch):
-    monkeypatch.setattr(fz.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout=json.dumps({"data": {"x": 1}})))
+    monkeypatch.setattr(
+        fz.subprocess, "run", lambda cmd, **kw: _FakeRun(stdout=json.dumps({"data": {"x": 1}}))
+    )
     assert fz._linear_graphql({"query": "{}"}, "key") == {"x": 1}
 
 
 def test_linear_graphql_timeout(fz, monkeypatch, capsys):
     def raise_timeout(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 30)
+
     monkeypatch.setattr(fz.subprocess, "run", raise_timeout)
     assert fz._linear_graphql({"query": "{}"}, "key") == {}
     assert "timed out" in capsys.readouterr().err
@@ -347,25 +456,27 @@ def test_linear_graphql_timeout(fz, monkeypatch, capsys):
 def test_linear_graphql_subprocess_error(fz, monkeypatch, capsys):
     def boom(cmd, **kw):
         raise OSError("nope")
+
     monkeypatch.setattr(fz.subprocess, "run", boom)
     assert fz._linear_graphql({"query": "{}"}, "key") == {}
     assert "invocation failed" in capsys.readouterr().err
 
 
 def test_linear_graphql_non_json(fz, monkeypatch, capsys):
-    monkeypatch.setattr(fz.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout="<html>500</html>"))
+    monkeypatch.setattr(fz.subprocess, "run", lambda cmd, **kw: _FakeRun(stdout="<html>500</html>"))
     assert fz._linear_graphql({"query": "{}"}, "key") == {}
     assert "non-JSON" in capsys.readouterr().err
 
 
 def test_linear_graphql_returns_empty_data(fz, monkeypatch):
-    monkeypatch.setattr(fz.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout=json.dumps({"errors": ["x"]})))
+    monkeypatch.setattr(
+        fz.subprocess, "run", lambda cmd, **kw: _FakeRun(stdout=json.dumps({"errors": ["x"]}))
+    )
     assert fz._linear_graphql({"query": "{}"}, "key") == {}
 
 
 # ---- _post_linear ------------------------------------------------------
+
 
 def test_post_linear_create(fz, monkeypatch):
     """No prior comment → commentCreate."""
@@ -375,8 +486,8 @@ def test_post_linear_create(fz, monkeypatch):
         calls.append(query)
         if "issue(id" in query["query"]:
             return {"issue": {"comments": {"nodes": []}}}
-        return {"commentCreate": {"success": True,
-                                  "comment": {"url": "https://linear.app/c/new"}}}
+        return {"commentCreate": {"success": True, "comment": {"url": "https://linear.app/c/new"}}}
+
     monkeypatch.setattr(fz, "_linear_graphql", fake)
     url = fz._post_linear("body", "uuid-1", "key", "42")
     assert url == "https://linear.app/c/new"
@@ -385,51 +496,183 @@ def test_post_linear_create(fz, monkeypatch):
 
 def test_post_linear_update_existing(fz, monkeypatch):
     """Prior `qailify:review:v1` comment found → commentUpdate."""
+
     def fake(query, key):
         if "issue(id" in query["query"]:
-            return {"issue": {"comments": {"nodes": [
-                {"id": "abc", "body": "<!-- qailify:review:v1 -->\nold"}
-            ]}}}
-        return {"commentUpdate": {"success": True,
-                                  "comment": {"url": "https://linear.app/c/abc"}}}
+            return {
+                "issue": {
+                    "comments": {
+                        "nodes": [{"id": "abc", "body": "<!-- qailify:review:v1 -->\nold"}]
+                    }
+                }
+            }
+        return {"commentUpdate": {"success": True, "comment": {"url": "https://linear.app/c/abc"}}}
+
     monkeypatch.setattr(fz, "_linear_graphql", fake)
     assert fz._post_linear("body", "uuid-1", "key", "42") == "https://linear.app/c/abc"
 
 
 def test_post_linear_update_via_legacy_match(fz, monkeypatch):
     """No marker but body looks like our review → still match."""
+
     def fake(query, key):
         if "issue(id" in query["query"]:
-            return {"issue": {"comments": {"nodes": [
-                {"id": "abc", "body": "🧪 QA Review of [PR #42](url)"}
-            ]}}}
-        return {"commentUpdate": {"success": True,
-                                  "comment": {"url": "https://linear.app/c/abc"}}}
+            return {
+                "issue": {
+                    "comments": {"nodes": [{"id": "abc", "body": "🧪 QA Review of [PR #42](url)"}]}
+                }
+            }
+        return {"commentUpdate": {"success": True, "comment": {"url": "https://linear.app/c/abc"}}}
+
     monkeypatch.setattr(fz, "_linear_graphql", fake)
     assert fz._post_linear("body", "uuid-1", "key", "42") == "https://linear.app/c/abc"
 
 
 def test_post_linear_returns_none_on_failure(fz, monkeypatch, capsys):
-    monkeypatch.setattr(fz, "_linear_graphql",
-                        lambda q, k: {} if "issue(id" in q["query"] else {"commentCreate": {"success": False}})
+    monkeypatch.setattr(
+        fz,
+        "_linear_graphql",
+        lambda q, k: {} if "issue(id" in q["query"] else {"commentCreate": {"success": False}},
+    )
     assert fz._post_linear("body", "uuid", "key", "42") is None
     assert "commentCreate failed" in capsys.readouterr().err
 
 
 def test_post_linear_skips_non_qailify_comments(fz, monkeypatch):
     """Existing non-QAIlify comments are ignored — we never replace them."""
+
     def fake(query, key):
         if "issue(id" in query["query"]:
-            return {"issue": {"comments": {"nodes": [
-                {"id": "human", "body": "looks great!"}
-            ]}}}
-        return {"commentCreate": {"success": True,
-                                  "comment": {"url": "https://new"}}}
+            return {"issue": {"comments": {"nodes": [{"id": "human", "body": "looks great!"}]}}}
+        return {"commentCreate": {"success": True, "comment": {"url": "https://new"}}}
+
     monkeypatch.setattr(fz, "_linear_graphql", fake)
     assert fz._post_linear("body", "uuid", "key", "42") == "https://new"
 
 
+# ---- review JSON rendering ---------------------------------------------
+
+
+def test_render_review_files_from_json_linear(fz, env, monkeypatch, tmp_path):
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    results = tmp_path / "results.json"
+    results.write_text(
+        json.dumps(
+            {
+                "results": [
+                    {
+                        "step": "1.1",
+                        "status": "pass",
+                        "note": "Added the todo.",
+                        "screenshot": "step-1.png",
+                        "console": [],
+                    }
+                ],
+                "acceptance": [
+                    {
+                        "criterion": "All steps above pass.",
+                        "status": "met",
+                        "evidence": "Step 1.1 passed",
+                    }
+                ],
+                "summary": {"passed": 1, "failed": 0, "warnings": 0},
+            }
+        )
+    )
+    linear_report = tmp_path / "linear.md"
+    pr_report = tmp_path / "pr.md"
+    uuid_file = tmp_path / "uuid.txt"
+    monkeypatch.setattr(fz, "REVIEW_RESULTS_PATH", str(results))
+    monkeypatch.setattr(fz, "LINEAR_REPORT_PATH", str(linear_report))
+    monkeypatch.setattr(fz, "PR_REVIEW_REF_PATH", str(pr_report))
+    monkeypatch.setattr(fz, "LINEAR_UUID_PATH", str(uuid_file))
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "555")
+    monkeypatch.setattr(
+        fz,
+        "get_comment_body",
+        lambda cid: (
+            f"{fz.PLAN_MARKER}\n"
+            "## 🧪 QAIlify — QA Review Plan\n\n"
+            "### 1. Todos\n"
+            "- **Step 1.1** — Add todo -> **Expected:** appears\n\n"
+            "### Acceptance\n"
+            "- All steps above pass.\n\n"
+            "---\n"
+            "@alice — plan ready."
+        ),
+    )
+    monkeypatch.setattr(
+        fz,
+        "read_context_json",
+        lambda: {
+            "pr": {
+                "url": "https://github.com/o/r/pull/42",
+                "headRefName": "feature",
+            },
+            "linear": {
+                "tickets": [
+                    {
+                        "id": "lin-1",
+                        "url": "https://linear.app/acme/issue/ABC-123/title",
+                    }
+                ]
+            },
+        },
+    )
+    assert fz._render_review_files_from_json("42") is True
+    assert uuid_file.read_text() == "lin-1"
+    assert "### 📋 Results" in linear_report.read_text()
+    assert "![step-1]" not in linear_report.read_text()  # embedding happens later
+    assert "QA review on Linear" in pr_report.read_text()
+
+
+def test_review_render_helpers_cover_fallbacks(fz):
+    plan, acceptance = fz._split_plan_and_acceptance(f"{fz.PLAN_MARKER}\n## Plan")
+    assert "## Plan" in plan
+    assert "No unexpected console errors." in acceptance
+    assert fz._status_label("fail") == "❌ Fail"
+    assert fz._status_label("warn") == "⚠️ Warning"
+    assert fz._acceptance_label("not_met") == "❌ Not met"
+    assert fz._summary_counts(
+        {"results": [{"status": "fail"}, {"status": "warn"}, {"status": "pass"}]}
+    ) == (1, 1, 1)
+    result_lines = fz._result_lines(
+        [
+            {"label": "Custom", "status": "warn", "console": "err"},
+            {"label": "Cross-browser (firefox)", "status": "pass"},
+        ]
+    )
+    assert "**Step Custom**" in result_lines[0]
+    assert "**Console:** err" in result_lines[1]
+    assert fz._result_lines([])[0].startswith("- **Step ?**")
+    assert "Covered by" in fz._acceptance_lines({}, ["All steps pass"])[0]
+
+
+def test_render_review_files_from_json_no_linear(fz, env, monkeypatch, tmp_path):
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    results = tmp_path / "results.json"
+    results.write_text(
+        json.dumps({"results": [{"step": "1.1", "status": "fail", "note": "Broken"}]})
+    )
+    linear_report = tmp_path / "linear.md"
+    pr_report = tmp_path / "pr.md"
+    uuid_file = tmp_path / "uuid.txt"
+    monkeypatch.setattr(fz, "REVIEW_RESULTS_PATH", str(results))
+    monkeypatch.setattr(fz, "LINEAR_REPORT_PATH", str(linear_report))
+    monkeypatch.setattr(fz, "PR_REVIEW_REF_PATH", str(pr_report))
+    monkeypatch.setattr(fz, "LINEAR_UUID_PATH", str(uuid_file))
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "")
+    monkeypatch.setattr(fz, "read_context_json", lambda: {"pr": {}, "linear": {"tickets": []}})
+    assert fz._render_review_files_from_json("42") is True
+    assert uuid_file.read_text() == ""
+    assert linear_report.read_text() == ""
+    assert "❌ Fail" in pr_report.read_text()
+
+
 # ---- finalize_simple orchestration -------------------------------------
+
 
 def test_finalize_simple_failure_exits(fz, env, monkeypatch):
     env.setenv("OUTCOME", "failure")
@@ -449,10 +692,10 @@ def test_finalize_simple_plan_success(fz, env, monkeypatch):
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "888")
     env.setenv("PR_NUMBER", "42")
     calls = []
-    monkeypatch.setattr(fz, "_stamp_plan_initial_footer",
-                        lambda sid: calls.append(("stamp", sid)))
-    monkeypatch.setattr(fz, "update_cumulative_cost",
-                        lambda pid, inc: calls.append(("cum", pid, inc)) or 0.05)
+    monkeypatch.setattr(fz, "_stamp_plan_initial_footer", lambda sid: calls.append(("stamp", sid)))
+    monkeypatch.setattr(
+        fz, "update_cumulative_cost", lambda pid, inc: calls.append(("cum", pid, inc)) or 0.05
+    )
     monkeypatch.setattr(fz, "cost_usd", lambda: 0.05)
     fz.finalize_simple()
     assert ("stamp", "888") in calls
@@ -465,13 +708,14 @@ def test_finalize_simple_edit_plan_success(fz, env, monkeypatch):
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
     env.setenv("PR_NUMBER", "42")
     calls = []
-    monkeypatch.setattr(fz, "_stamp_simple_footer",
-                        lambda sid, lbl: calls.append(("status", sid, lbl)))
-    monkeypatch.setattr(fz, "_append_plan_edit_entry",
-                        lambda: calls.append(("edit",)))
+    monkeypatch.setattr(
+        fz, "_stamp_simple_footer", lambda sid, lbl: calls.append(("status", sid, lbl))
+    )
+    monkeypatch.setattr(fz, "_append_plan_edit_entry", lambda: calls.append(("edit",)))
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "555")
-    monkeypatch.setattr(fz, "update_cumulative_cost",
-                        lambda pid, inc: calls.append(("cum", pid, inc)) or 0.10)
+    monkeypatch.setattr(
+        fz, "update_cumulative_cost", lambda pid, inc: calls.append(("cum", pid, inc)) or 0.10
+    )
     monkeypatch.setattr(fz, "cost_usd", lambda: 0.04)
     fz.finalize_simple()
     assert ("status", "777", "status-pointer") in calls
@@ -487,6 +731,7 @@ def test_finalize_simple_unknown_command(fz, env, monkeypatch, capsys):
 
 
 # ---- finalize_review orchestration -------------------------------------
+
 
 def test_finalize_review_failure_exits(fz, env, monkeypatch):
     env.setenv("OUTCOME", "failure")
@@ -521,11 +766,13 @@ def test_finalize_review_success_no_linear_inlines_pr(fz, env, monkeypatch, tmp_
     real_exists = fz.os.path.exists
     real_open = open
     monkeypatch.setattr(
-        fz.os.path, "exists",
+        fz.os.path,
+        "exists",
         lambda p: True if p == "/tmp/qailify-review-ref.md" else real_exists(p),
     )
     monkeypatch.setattr(
-        fz.os.path, "getsize",
+        fz.os.path,
+        "getsize",
         lambda p: 0 if p.endswith("linear-report.md") else 100,
     )
 
@@ -533,6 +780,7 @@ def test_finalize_review_success_no_linear_inlines_pr(fz, env, monkeypatch, tmp_
         if path == "/tmp/qailify-review-ref.md":
             return real_open(pr_report, *args, **kw)
         return real_open(path, *args, **kw)
+
     monkeypatch.setattr("builtins.open", fake_open)
 
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
@@ -541,8 +789,11 @@ def test_finalize_review_success_no_linear_inlines_pr(fz, env, monkeypatch, tmp_
     patches = []
     monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
     stamps = []
-    monkeypatch.setattr(fz, "_stamp_review_link_on_plan",
-                        lambda pid, lin, pr, total_usd=0: stamps.append((pid, lin, pr, total_usd)))
+    monkeypatch.setattr(
+        fz,
+        "_stamp_review_link_on_plan",
+        lambda pid, lin, pr, total_usd=0: stamps.append((pid, lin, pr, total_usd)),
+    )
 
     fz.finalize_review()
 
@@ -554,9 +805,14 @@ def test_finalize_review_success_no_linear_inlines_pr(fz, env, monkeypatch, tmp_
     assert stamps[0][3] == 0.50  # total propagated
 
 
-def _stub_review_files(monkeypatch, tmp_path, *, linear_uuid="lin-1",
-                       linear_body="<!-- qailify:review:v1 -->\nFull report",
-                       pr_body="<!-- qailify:review:v1 -->\nQA Review Complete"):
+def _stub_review_files(
+    monkeypatch,
+    tmp_path,
+    *,
+    linear_uuid="lin-1",
+    linear_body="<!-- qailify:review:v1 -->\nFull report",
+    pr_body="<!-- qailify:review:v1 -->\nQA Review Complete",
+):
     """Place fake /tmp/qailify-* files via monkeypatched os.path + open()."""
     files = {}
     if linear_body is not None:
@@ -578,13 +834,14 @@ def _wire_review_io(monkeypatch, fz, files):
     real_exists = fz.os.path.exists
     real_getsize = fz.os.path.getsize
     real_open = open
-    monkeypatch.setattr(fz.os.path, "exists",
-                        lambda p: True if p in files else real_exists(p))
-    monkeypatch.setattr(fz.os.path, "getsize",
-                        lambda p: real_getsize(files[p]) if p in files else real_getsize(p))
+    monkeypatch.setattr(fz.os.path, "exists", lambda p: True if p in files else real_exists(p))
+    monkeypatch.setattr(
+        fz.os.path, "getsize", lambda p: real_getsize(files[p]) if p in files else real_getsize(p)
+    )
 
     def fake_open(path, *a, **kw):
         return real_open(files.get(path, path), *a, **kw)
+
     monkeypatch.setattr("builtins.open", fake_open)
 
 
@@ -604,7 +861,8 @@ def test_finalize_review_linear_success(fz, env, monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
     files = _stub_review_files(
-        monkeypatch, tmp_path,
+        monkeypatch,
+        tmp_path,
         pr_body="<!-- qailify:review:v1 -->\nSee [QA review on Linear](https://linear.app/orig)",
     )
     _wire_review_io(monkeypatch, fz, files)
@@ -612,13 +870,15 @@ def test_finalize_review_linear_success(fz, env, monkeypatch, tmp_path):
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
     monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.50)
     monkeypatch.setattr(fz, "cost_usd", lambda: 0.30)
-    monkeypatch.setattr(fz, "_post_linear",
-                        lambda *a, **kw: "https://linear.app/c/specific")
+    monkeypatch.setattr(fz, "_post_linear", lambda *a, **kw: "https://linear.app/c/specific")
     patches = []
     monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
     stamps = []
-    monkeypatch.setattr(fz, "_stamp_review_link_on_plan",
-                        lambda pid, lin, pr, total_usd=0: stamps.append((pid, lin, pr, total_usd)))
+    monkeypatch.setattr(
+        fz,
+        "_stamp_review_link_on_plan",
+        lambda pid, lin, pr, total_usd=0: stamps.append((pid, lin, pr, total_usd)),
+    )
 
     fz.finalize_review()
 
@@ -647,8 +907,7 @@ def test_finalize_review_no_pr_report_stamps_footer(fz, env, monkeypatch, tmp_pa
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
     # No fake files — both linear-report and pr-report do not exist.
-    monkeypatch.setattr(fz.os.path, "exists",
-                        lambda p: False if p.startswith("/tmp/qailify-") else True)
+    monkeypatch.setattr(fz.os.path, "exists", lambda p: not p.startswith("/tmp/qailify-"))
 
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
     monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.30)
@@ -679,8 +938,7 @@ def test_finalize_review_no_status_posts_fresh(fz, env, monkeypatch, tmp_path):
     fake_mod.upload_all = staticmethod(lambda *a, **kw: {})
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
-    files = _stub_review_files(monkeypatch, tmp_path,
-                               linear_body=None, linear_uuid=None)
+    files = _stub_review_files(monkeypatch, tmp_path, linear_body=None, linear_uuid=None)
     _wire_review_io(monkeypatch, fz, files)
 
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "")
@@ -695,6 +953,7 @@ def test_finalize_review_no_status_posts_fresh(fz, env, monkeypatch, tmp_path):
 
 
 # ---- main() dispatch ---------------------------------------------------
+
 
 def test_main_review(fz, env, monkeypatch):
     called = []

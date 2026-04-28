@@ -15,6 +15,7 @@ def ps(env, tmp_path, monkeypatch):
     if "post_status" in sys.modules:
         return importlib.reload(sys.modules["post_status"])
     import post_status  # noqa: F401
+
     return sys.modules["post_status"]
 
 
@@ -22,8 +23,7 @@ def test_post_status_plan_creates_new_comment(ps, env, monkeypatch):
     env.setenv("COMMAND", "plan")
     env.setenv("PR_NUMBER", "42")
     swept = []
-    monkeypatch.setattr(ps, "sweep_stale_response_comments",
-                        lambda pr: swept.append(pr))
+    monkeypatch.setattr(ps, "sweep_stale_response_comments", lambda pr: swept.append(pr))
     monkeypatch.setattr(ps, "find_comment_by_marker", lambda pr, m: "")
     posts = []
     monkeypatch.setattr(ps, "post_comment", lambda pr, b: posts.append((pr, b)) or "555")
@@ -33,6 +33,7 @@ def test_post_status_plan_creates_new_comment(ps, env, monkeypatch):
     assert posts[0][0] == "42"
     assert "<!-- qailify:status:v1 -->" in posts[0][1]
     assert "QAIlify is working on your plan" in posts[0][1]
+    assert "qailify-spinner.svg" in posts[0][1]
 
 
 def test_post_status_review_reuses_existing(ps, env, monkeypatch):
@@ -77,8 +78,9 @@ def test_post_status_edit_plan_uses_status_marker(ps, env, monkeypatch):
     env.setenv("COMMAND", "edit_plan")
     env.setenv("PR_NUMBER", "42")
     monkeypatch.setattr(ps, "sweep_stale_response_comments", lambda pr: None)
-    monkeypatch.setattr(ps, "find_comment_by_marker",
-                        lambda pr, m: pytest.fail("don't reuse for non-review"))
+    monkeypatch.setattr(
+        ps, "find_comment_by_marker", lambda pr, m: pytest.fail("don't reuse for non-review")
+    )
     posts = []
     monkeypatch.setattr(ps, "post_comment", lambda pr, b: posts.append((pr, b)) or "1")
     ps.main()

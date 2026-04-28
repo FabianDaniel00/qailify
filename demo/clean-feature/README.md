@@ -1,6 +1,9 @@
 # Demo: clean-feature
 
 A small, well-behaved feature: **"Clear completed"** button that removes all done todos.
+The sample app now starts behind a fake login (`demo@qailify.dev` /
+`qailify-demo`) so QAIlify can exercise the `app-login-prompt` flow before
+testing the todo feature.
 
 Files replaced vs. `main`:
 

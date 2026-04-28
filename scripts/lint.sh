@@ -30,6 +30,7 @@ fi
 only="${1:-}"
 fail=0
 ran=()
+python_targets=(scripts tests)
 
 run() {
   local name="$1"; shift
@@ -55,8 +56,8 @@ require() {
 
 # ruff: lint + format check.
 if require ruff; then
-  run ruff ruff check scripts/
-  run ruff-format ruff format --check scripts/
+  run ruff ruff check "${python_targets[@]}"
+  run ruff-format ruff format --check "${python_targets[@]}"
 fi
 
 # yamllint: project-wide style check.

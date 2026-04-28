@@ -16,6 +16,7 @@ def _set_cost_file(tmp_path, payload):
 
 # ---- env passthroughs ----------------------------------------------------
 
+
 def test_repo(common_module):
     assert common_module.repo() == "FabianDaniel00/qailify"
 
@@ -36,6 +37,7 @@ def test_run_id_default_when_unset(common_module, env):
 
 
 # ---- elapsed_str --------------------------------------------------------
+
 
 def test_elapsed_str_unset(common_module):
     assert common_module.elapsed_str() == ""
@@ -58,6 +60,7 @@ def test_elapsed_str_over_minute(common_module, env):
 
 # ---- _read_cost_usd / cost_usd / cost_str -------------------------------
 
+
 def test_cost_usd_no_file(common_module):
     assert common_module.cost_usd() == 0.0
 
@@ -73,10 +76,13 @@ def test_cost_usd_list_with_cost_usd(common_module, tmp_path):
 
 
 def test_cost_usd_list_falls_back_to_total(common_module, tmp_path):
-    _set_cost_file(tmp_path, [
-        {"role": "system"},
-        {"role": "result", "total_cost_usd": 0.42},
-    ])
+    _set_cost_file(
+        tmp_path,
+        [
+            {"role": "system"},
+            {"role": "result", "total_cost_usd": 0.42},
+        ],
+    )
     assert common_module.cost_usd() == 0.42
 
 
@@ -109,6 +115,7 @@ def test_cost_str_zero(common_module):
 
 # ---- trigger_str --------------------------------------------------------
 
+
 def test_trigger_str_full(common_module, env):
     env.setenv("QAILIFY_COMMENTER", "alice")
     env.setenv("QAILIFY_TRIGGER", "@qailify review")
@@ -140,6 +147,7 @@ def test_trigger_str_strips_backticks(common_module, env):
 
 
 # ---- footer_block -------------------------------------------------------
+
 
 def test_footer_block_empty(common_module):
     assert common_module.footer_block() == ""
@@ -175,7 +183,29 @@ def test_footer_block_total_omitted_when_runtime_off(common_module, env):
     assert "Total API cost" not in out
 
 
+# ---- Linear mention conversion -----------------------------------------
+
+
+def test_linearize_github_mentions_replaces_known_users(common_module):
+    context = {
+        "linear": {
+            "mention_map": {
+                "alice": "https://linear.app/acme/profiles/alice",
+            }
+        }
+    }
+    out = common_module.linearize_github_mentions("Thanks @alice and @bob", context)
+    assert "https://linear.app/acme/profiles/alice" in out
+    assert "@bob" in out
+
+
+def test_linearize_github_mentions_keeps_qailify_trigger(common_module):
+    context = {"linear": {"mention_map": {"qailify": "https://linear.app/acme/profiles/q"}}}
+    assert common_module.linearize_github_mentions("@qailify review", context) == "@qailify review"
+
+
 # ---- plan_footer_block --------------------------------------------------
+
 
 def test_plan_footer_block_empty_when_nothing_known(common_module):
     assert common_module.plan_footer_block() == ""
@@ -194,6 +224,7 @@ def test_plan_footer_block_includes_marker(common_module, env, tmp_path):
 
 
 # ---- plan_edit_entry ----------------------------------------------------
+
 
 def test_plan_edit_entry_full(common_module, env, tmp_path):
     env.setenv("QAILIFY_COMMENTER", "bob")
@@ -222,6 +253,7 @@ def test_plan_edit_entry_empty(common_module):
 
 # ---- plan_reviewed_block ------------------------------------------------
 
+
 def test_plan_reviewed_block_empty_when_no_url(common_module):
     assert common_module.plan_reviewed_block("", "label") == ""
 
@@ -245,7 +277,10 @@ def test_plan_reviewed_block_full(common_module, env, tmp_path):
         total_usd=0.42,
     )
     # Header line
-    assert "**Last reviewed:** [QA review on Linear](https://linear.app/x/issue/ABC-1#comment-2)" in out
+    assert (
+        "**Last reviewed:** [QA review on Linear](https://linear.app/x/issue/ABC-1#comment-2)"
+        in out
+    )
     assert "by @alice" in out
     assert "— `@qailify review`" in out
     # Runtime line (after soft break)
@@ -256,6 +291,7 @@ def test_plan_reviewed_block_full(common_module, env, tmp_path):
 
 
 # ---- strip_section ------------------------------------------------------
+
 
 @pytest.fixture
 def four_section_body(common_module):
@@ -298,11 +334,7 @@ def test_strip_section_no_match(common_module):
 
 def test_strip_section_only_section_drops_separator(common_module):
     """When the section is the entire footer region, drop the dangling `---` too."""
-    body = (
-        "[plan body]\n\n"
-        "---\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.5_"
-    )
+    body = f"[plan body]\n\n---\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.5_"
     out = common_module.strip_section(body, common_module.PLAN_TOTALS_MARKER)
     assert "[plan body]" in out
     assert "---" not in out
@@ -310,12 +342,9 @@ def test_strip_section_only_section_drops_separator(common_module):
 
 # ---- strip_from_marker --------------------------------------------------
 
+
 def test_strip_from_marker(common_module):
-    body = (
-        "[plan body]\n\n"
-        "---\n"
-        f"{common_module.PLAN_FOOTER_MARKER}\n_stuff_\n"
-    )
+    body = f"[plan body]\n\n---\n{common_module.PLAN_FOOTER_MARKER}\n_stuff_\n"
     out = common_module.strip_from_marker(body, common_module.PLAN_FOOTER_MARKER)
     assert out == "[plan body]"
 
@@ -332,6 +361,7 @@ def test_strip_from_marker_no_separator(common_module):
 
 
 # ---- read_cumulative_cost / update_cumulative_cost ---------------------
+
 
 def test_read_cumulative_cost_present(common_module):
     body = f"...\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4231_"
@@ -358,10 +388,7 @@ def test_update_cumulative_cost_creates_section(common_module, monkeypatch):
 
 
 def test_update_cumulative_cost_bumps_existing(common_module, monkeypatch):
-    body = (
-        "[plan]\n\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
-    )
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -379,10 +406,7 @@ def test_update_cumulative_cost_empty_id(common_module):
 def test_update_cumulative_cost_zero_increment_returns_current(common_module, monkeypatch):
     """Zero increment returns the current total. If the existing format already
     matches the canonical `$X.XXXX` rendering, no patch is sent."""
-    body = (
-        "[plan]\n\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4200_"
-    )
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4200_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -394,10 +418,7 @@ def test_update_cumulative_cost_zero_increment_returns_current(common_module, mo
 def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
     """Non-canonical existing format ($0.42) gets rewritten to $0.4200 even
     when the increment is zero — keeps every plan-totals line consistent."""
-    body = (
-        "[plan]\n\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
-    )
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -407,10 +428,7 @@ def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
 
 def test_update_cumulative_cost_negative_increment_clamped(common_module, monkeypatch):
     """Negative increments are clamped to 0 (no rollback)."""
-    body = (
-        "[plan]\n\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
-    )
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: None)
     total = common_module.update_cumulative_cost("123", -1.0)
@@ -418,6 +436,7 @@ def test_update_cumulative_cost_negative_increment_clamped(common_module, monkey
 
 
 # ---- _gh_input_json -----------------------------------------------------
+
 
 def test_gh_input_json_round_trip(common_module):
     path = common_module._gh_input_json('hello "world" \\ \n')
@@ -430,6 +449,7 @@ def test_gh_input_json_round_trip(common_module):
 
 
 # ---- subprocess-mocked: post / patch / get / find / sweep / delete ----
+
 
 class _FakeRun:
     def __init__(self, stdout="", stderr="", returncode=0):
@@ -459,33 +479,36 @@ def test_post_comment_success(common_module, monkeypatch):
 def test_post_comment_failure_raises(common_module, monkeypatch):
     def fake(cmd, **kw):
         return _FakeRun(stderr="auth", returncode=1)
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     with pytest.raises(subprocess.CalledProcessError):
         common_module.post_comment("42", "x")
 
 
 def test_patch_comment_success(common_module, monkeypatch):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout="ok"))
+    monkeypatch.setattr(common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(stdout="ok"))
     common_module.patch_comment("999", "new body")  # no exception → ok
 
 
 def test_patch_comment_failure(common_module, monkeypatch):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(returncode=1))
+    monkeypatch.setattr(common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(returncode=1))
     with pytest.raises(subprocess.CalledProcessError):
         common_module.patch_comment("999", "x")
 
 
 def test_get_comment_body(common_module, monkeypatch):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout=json.dumps({"body": "hi"})))
+    monkeypatch.setattr(
+        common_module.subprocess,
+        "run",
+        lambda cmd, **kw: _FakeRun(stdout=json.dumps({"body": "hi"})),
+    )
     assert common_module.get_comment_body("123") == "hi"
 
 
 def test_get_comment_body_missing_field(common_module, monkeypatch):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stdout=json.dumps({})))
+    monkeypatch.setattr(
+        common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(stdout=json.dumps({}))
+    )
     assert common_module.get_comment_body("123") == ""
 
 
@@ -495,6 +518,7 @@ def test_find_comment_by_marker_contains(common_module, monkeypatch):
     def fake(cmd, **kw):
         seen.append(cmd)
         return _FakeRun(stdout="555\n")
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     cid = common_module.find_comment_by_marker("42", "<!-- qailify:plan:v1 -->")
     assert cid == "555"
@@ -510,6 +534,7 @@ def test_find_comment_by_marker_startswith(common_module, monkeypatch):
     def fake(cmd, **kw):
         seen.append(cmd)
         return _FakeRun(stdout="")
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     out = common_module.find_comment_by_marker("42", common_module.PLAN_MARKER, startswith=True)
     assert out == ""
@@ -519,6 +544,7 @@ def test_find_comment_by_marker_startswith(common_module, monkeypatch):
 def test_find_comment_by_marker_failure(common_module, monkeypatch, capsys):
     def fake(cmd, **kw):
         return _FakeRun(stderr="boom", returncode=1)
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     assert common_module.find_comment_by_marker("42", "marker") == ""
     err = capsys.readouterr().err
@@ -533,6 +559,7 @@ def test_sweep_marker_comments_deletes_each(common_module, monkeypatch):
             deletes.append(cmd)
             return _FakeRun(returncode=0)
         return _FakeRun(stdout="111\n222\n333\n")
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     n = common_module.sweep_marker_comments("42", "<!-- qailify:invalid:v1 -->")
     assert n == 3
@@ -540,8 +567,9 @@ def test_sweep_marker_comments_deletes_each(common_module, monkeypatch):
 
 
 def test_sweep_marker_comments_query_failure(common_module, monkeypatch, capsys):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stderr="nope", returncode=1))
+    monkeypatch.setattr(
+        common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(stderr="nope", returncode=1)
+    )
     assert common_module.sweep_marker_comments("42", "marker") == 0
     assert "sweep query failed" in capsys.readouterr().err
 
@@ -555,32 +583,33 @@ def test_sweep_marker_comments_skips_failed_delete(common_module, monkeypatch):
             rc = next(delete_outcomes)
             return _FakeRun(returncode=rc, stderr="x" if rc else "")
         return _FakeRun(stdout="1\n2\n3\n")
+
     monkeypatch.setattr(common_module.subprocess, "run", fake)
     assert common_module.sweep_marker_comments("42", "marker") == 2
 
 
 def test_delete_comment_safe_success(common_module, monkeypatch):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(returncode=0))
+    monkeypatch.setattr(common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(returncode=0))
     assert common_module.delete_comment_safe("123") is True
 
 
 def test_delete_comment_safe_failure(common_module, monkeypatch, capsys):
-    monkeypatch.setattr(common_module.subprocess, "run",
-                        lambda cmd, **kw: _FakeRun(stderr="403", returncode=1))
+    monkeypatch.setattr(
+        common_module.subprocess, "run", lambda cmd, **kw: _FakeRun(stderr="403", returncode=1)
+    )
     assert common_module.delete_comment_safe("123") is False
     assert "delete comment 123 failed" in capsys.readouterr().err
 
 
 def test_sweep_stale_response_comments_calls_each_marker(common_module, monkeypatch):
     swept = []
-    monkeypatch.setattr(common_module, "sweep_marker_comments",
-                        lambda pr, m: swept.append(m) or 1)
+    monkeypatch.setattr(common_module, "sweep_marker_comments", lambda pr, m: swept.append(m) or 1)
     common_module.sweep_stale_response_comments("42")
     assert swept == list(common_module.STALE_RESPONSE_MARKERS)
 
 
 # ---- write_github_env / write_github_output ----------------------------
+
 
 def test_write_github_env(common_module, env, tmp_path):
     f = tmp_path / "gh_env"

@@ -1,8 +1,9 @@
 # Usage
 
 Three commands. All triggered by a PR comment whose **first line** begins with
-`@qailify`. The trigger comment itself is deleted as soon as the action picks
-it up — every QAIlify-posted comment carries a `Triggered by @<user>: \`@qailify …\``
+`@qailify` or `@qailify[bot]`. The trigger comment itself is deleted as soon as
+the action picks it up — every QAIlify-posted comment carries a
+`Triggered by @<user>: \`@qailify …\``
 footer, so the original command is preserved without leaving the user's
 comment in the thread.
 
@@ -10,8 +11,9 @@ comment in the thread.
 
 Generates a QA review plan.
 
-- Input: the PR diff, title, description, prior comments, and the linked Linear
-  ticket (title, description, comments).
+- Input: compact context collected before Claude runs: PR title, description,
+  files, diff, issue comments, review comments/reviews, and the linked Linear
+  ticket title, description, and comments when `linear-api-key` is available.
 - Optional trailing text is passed to Claude as extra guidance (e.g. focus,
   priorities, areas to skip). Example:
   ```
@@ -46,6 +48,7 @@ Examples:
 Executes the plan.
 
 - Boots a headless browser via Playwright MCP against the app under test.
+- If `app-login-prompt` is configured, signs in first using those instructions.
 - Walks every plan step; records pass / fail / warn; screenshots any anomaly.
 - If `check-responsive: true`, re-walks the highest-risk steps at 375×667.
 - If `browsers` lists more than one, takes a cross-browser visual pass after
@@ -58,6 +61,10 @@ Executes the plan.
 
 Re-running updates the same Linear comment (and the same PR comment) so you
 don't stack comments across iterations.
+
+When posting to Linear, QAIlify converts known GitHub `@username` mentions into
+Linear profile URLs so Linear renders native user mentions. If no confident
+Linear user match is found, the GitHub `@username` is left untouched.
 
 ## Unknown / incomplete commands
 

@@ -23,6 +23,7 @@ fi
 
 only="${1:-}"
 ran=()
+python_targets=(scripts tests)
 
 run() {
   local name="$1"; shift
@@ -34,8 +35,8 @@ run() {
 }
 
 if command -v ruff >/dev/null 2>&1; then
-  run ruff ruff format scripts/
-  run ruff ruff check --fix scripts/
+  run ruff ruff format "${python_targets[@]}"
+  run ruff ruff check --fix "${python_targets[@]}"
 else
   echo "✗ ruff not found on PATH"
 fi

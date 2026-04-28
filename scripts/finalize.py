@@ -24,11 +24,13 @@ from common import (
     find_comment_by_marker,
     footer_block,
     get_comment_body,
+    linearize_github_mentions,
     patch_comment,
     plan_edit_entry,
     plan_footer_block,
     plan_reviewed_block,
     post_comment,
+    read_context_json,
     repo,
     run_id,
     run_url,
@@ -38,11 +40,91 @@ from common import (
 )
 
 PLAN_PRE_EDIT_PATH = "/tmp/qailify-plan-pre-edit.md"
+PLAN_OUTPUT_PATH = "/tmp/qailify-plan.md"
+PLAN_UPDATED_OUTPUT_PATH = "/tmp/qailify-plan-updated.md"
+REVIEW_RESULTS_PATH = "/tmp/qailify-review-results.json"
+LINEAR_REPORT_PATH = "/tmp/qailify-linear-report.md"
+LINEAR_UUID_PATH = "/tmp/qailify-linear-issue-uuid.txt"
+PR_REVIEW_REF_PATH = "/tmp/qailify-review-ref.md"
 
 
 def _find_plan_comment() -> str:
     """Return the latest plan comment ID on this PR, or ''."""
     return find_comment_by_marker(os.environ["PR_NUMBER"], PLAN_MARKER, startswith=True)
+
+
+def _read_file(path: str) -> str:
+    with open(path) as f:
+        return f.read().strip()
+
+
+def _delete_duplicate_plan_comments(pr_number: str, keep_id: str) -> None:
+    """Keep the freshly patched plan comment and remove older plan comments."""
+    if not keep_id:
+        return
+    r = subprocess.run(
+        [
+            "gh",
+            "api",
+            f"repos/{repo()}/issues/{pr_number}/comments",
+            "--paginate",
+            "--jq",
+            f'.[] | select(.body | contains("{PLAN_MARKER}")) | .id',
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        print(f"duplicate plan lookup failed: {(r.stderr or r.stdout).strip()}", file=sys.stderr)
+        return
+    for cid in r.stdout.strip().splitlines():
+        cid = cid.strip()
+        if cid and cid != keep_id:
+            subprocess.run(
+                ["gh", "api", "-X", "DELETE", f"repos/{repo()}/issues/comments/{cid}"],
+                capture_output=True,
+                text=True,
+            )
+
+
+def _patch_plan_from_file(status_id: str) -> bool:
+    if not (status_id and os.path.exists(PLAN_OUTPUT_PATH)):
+        return False
+    body = _read_file(PLAN_OUTPUT_PATH)
+    if not body.startswith(PLAN_MARKER):
+        raise RuntimeError(f"{PLAN_OUTPUT_PATH} does not start with {PLAN_MARKER}")
+    patch_comment(status_id, body)
+    _delete_duplicate_plan_comments(os.environ["PR_NUMBER"], status_id)
+    print(f"Patched generated plan onto status comment {status_id}")
+    return True
+
+
+def _patch_edit_plan_from_file(status_id: str) -> bool:
+    if not os.path.exists(PLAN_UPDATED_OUTPUT_PATH):
+        return False
+    plan_id = _find_plan_comment()
+    if not plan_id:
+        print("no plan comment to patch from edit output")
+        return False
+    body = _read_file(PLAN_UPDATED_OUTPUT_PATH)
+    if not body.startswith(PLAN_MARKER):
+        raise RuntimeError(f"{PLAN_UPDATED_OUTPUT_PATH} does not start with {PLAN_MARKER}")
+    patch_comment(plan_id, body)
+    print(f"Patched updated plan onto {plan_id}")
+
+    if status_id:
+        plan_url = (
+            f"https://github.com/{repo()}/pull/{os.environ['PR_NUMBER']}#issuecomment-{plan_id}"
+        )
+        commenter = os.environ.get("QAILIFY_COMMENTER", "")
+        patch_comment(
+            status_id,
+            "<!-- qailify:status:done:v1 -->\n"
+            "## 🧪 QAIlify — plan updated ✅\n\n"
+            f"@{commenter} — I've revised the [QA plan]({plan_url}) per your instructions. "
+            "Run `@qailify review` when ready.",
+        )
+    return True
 
 
 def error_body(command: str, commenter: str, claude_output: str) -> str:
@@ -229,13 +311,15 @@ def finalize_simple() -> None:
     this_run = cost_usd()
 
     if command == "plan" and status_id:
-        # Claude PATCHed the status comment with the plan body, so status_id
-        # IS the plan comment now. Stamp footer first, then bump cumulative.
+        # Claude writes the plan body to /tmp; finalize owns GitHub patching.
+        # If an older prompt already patched the comment, this no-ops cleanly.
+        _patch_plan_from_file(status_id)
         _stamp_plan_initial_footer(status_id)
         update_cumulative_cost(status_id, this_run)
     elif command == "edit_plan":
-        # Order: rebuild plan-footer + plan-edits (preserves prior plan-totals)
-        # → then bump plan-totals so the new run is counted.
+        # Order: patch plan from the model output -> stamp the status pointer
+        # -> rebuild plan-footer + plan-edits -> bump plan-totals.
+        _patch_edit_plan_from_file(status_id)
         _stamp_simple_footer(status_id, "status-pointer")
         _append_plan_edit_entry()
         plan_id = _find_plan_comment()
@@ -321,6 +405,191 @@ def _post_linear(
     return None
 
 
+def _strip_plan_autogen_sections(body: str) -> str:
+    """Remove QAIlify metadata/footer regions from a plan body."""
+    for marker in (PLAN_FOOTER_MARKER, PLAN_EDITS_MARKER, PLAN_REVIEWED_MARKER, PLAN_TOTALS_MARKER):
+        if marker in body:
+            body = body[: body.index(marker)].rstrip()
+    if body.endswith("\n\n---"):
+        body = body[: -len("\n\n---")].rstrip()
+    body = re.sub(r"\n---\n@[\s\S]*$", "", body).rstrip()
+    lines = body.splitlines()
+    if lines and lines[0].strip() == PLAN_MARKER:
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
+ACCEPTANCE_RE = re.compile(r"\n### (?:✅\s*)?Acceptance\n(?P<body>.*?)(?=\n---\n|$)", re.S)
+
+
+def _split_plan_and_acceptance(plan_body: str) -> tuple[str, list[str]]:
+    clean = _strip_plan_autogen_sections(plan_body)
+    m = ACCEPTANCE_RE.search("\n" + clean)
+    if not m:
+        return clean, [
+            "All steps above pass.",
+            "No unexpected console errors.",
+            "No visual regressions on touched UI surfaces.",
+        ]
+    acceptance_text = m.group("body").strip()
+    acceptance = []
+    for line in acceptance_text.splitlines():
+        line = line.strip()
+        if line.startswith("- "):
+            acceptance.append(line[2:].strip())
+    plan_without_acceptance = ("\n" + clean)[: m.start()].strip()
+    plan_without_acceptance = re.sub(
+        r"^- \*\*Step", "- [x] **Step", plan_without_acceptance, flags=re.M
+    )
+    return plan_without_acceptance, acceptance or ["All steps above pass."]
+
+
+def _status_label(status: str) -> str:
+    status = (status or "").lower()
+    if status in {"fail", "failed", "failure"}:
+        return "❌ Fail"
+    if status in {"warn", "warning"}:
+        return "⚠️ Warning"
+    return "✅ Pass"
+
+
+def _acceptance_label(status: str) -> str:
+    return "❌ Not met" if (status or "").lower() in {"not_met", "not met", "fail"} else "✅ Met"
+
+
+def _summary_counts(payload: dict) -> tuple[int, int, int]:
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    if summary:
+        return (
+            int(summary.get("passed") or summary.get("pass") or 0),
+            int(summary.get("failed") or summary.get("fail") or 0),
+            int(summary.get("warnings") or summary.get("warn") or 0),
+        )
+    passed = failed = warnings = 0
+    for item in payload.get("results") or []:
+        status = (item.get("status") or "").lower()
+        if status in {"fail", "failed", "failure"}:
+            failed += 1
+        elif status in {"warn", "warning"}:
+            warnings += 1
+        else:
+            passed += 1
+    return passed, failed, warnings
+
+
+def _result_lines(results: list[dict]) -> list[str]:
+    lines = []
+    for item in results:
+        step = item.get("step") or item.get("label") or "?"
+        label = item.get("label") or f"Step {step}"
+        if not str(label).lower().startswith("step") and not str(label).lower().startswith(
+            "cross-browser"
+        ):
+            label = f"Step {label}"
+        note = str(item.get("note") or item.get("evidence") or "").strip() or "No note provided."
+        screenshot = item.get("screenshot") or ""
+        suffix = f" 📸 {screenshot}" if screenshot else ""
+        lines.append(
+            f"- **{label}** — {_status_label(item.get('status', 'pass'))} — {note}{suffix}"
+        )
+        console_entries = item.get("console") or []
+        if isinstance(console_entries, str):
+            console_entries = [console_entries]
+        for entry in console_entries:
+            if entry:
+                lines.append(f"  - **Console:** {entry}")
+    return lines or ["- **Step ?** — ⚠️ Warning — No structured results were provided."]
+
+
+def _acceptance_lines(payload: dict, plan_acceptance: list[str]) -> list[str]:
+    supplied = payload.get("acceptance") or []
+    if supplied:
+        lines = []
+        for item in supplied:
+            criterion = str(item.get("criterion") or "").strip()
+            evidence = str(item.get("evidence") or "").strip() or "No evidence provided."
+            lines.append(
+                f"- **{criterion}** — {_acceptance_label(item.get('status', 'met'))} — {evidence}."
+            )
+        return lines
+    return [
+        f"- **{criterion}** — ✅ Met — Covered by the executed review."
+        for criterion in plan_acceptance
+    ]
+
+
+def _render_review_files_from_json(pr_number: str) -> bool:
+    if not os.path.exists(REVIEW_RESULTS_PATH):
+        return False
+    with open(REVIEW_RESULTS_PATH) as f:
+        payload = json.load(f)
+    context = read_context_json()
+    pr = context.get("pr") or {}
+    linear = context.get("linear") or {}
+    tickets = linear.get("tickets") or []
+    ticket = tickets[0] if tickets else {}
+    issue_uuid = ticket.get("id", "")
+    issue_url = ticket.get("url", "")
+
+    plan_id = _find_plan_comment()
+    plan_body = get_comment_body(plan_id) if plan_id else ""
+    plan_for_report, plan_acceptance = _split_plan_and_acceptance(plan_body)
+    passed, failed, warnings = _summary_counts(payload)
+    summary_line = f"**{passed} passed / {failed} failed / {warnings} warnings**"
+
+    pr_url = pr.get("url") or f"https://github.com/{repo()}/pull/{pr_number}"
+    branch = pr.get("headRefName") or "unknown branch"
+    commenter = os.environ.get("QAILIFY_COMMENTER", "")
+    linear_body = "\n".join(
+        [
+            "<!-- qailify:review:v1 -->",
+            f"## 🧪 QA Review — [PR #{pr_number}]({pr_url}) ({branch})",
+            "",
+            plan_for_report,
+            "",
+            "---",
+            "### 📋 Results",
+            *_result_lines(payload.get("results") or []),
+            "",
+            "---",
+            "### ✅ Acceptance",
+            *_acceptance_lines(payload, plan_acceptance),
+            "",
+            "---",
+            "### 📊 Summary",
+            summary_line,
+            "",
+            "---",
+            f"Reviewed from [PR #{pr_number}]({pr_url}) · @{commenter} — ping me again with `@qailify review` after you push fixes.",
+        ]
+    )
+
+    with open(LINEAR_UUID_PATH, "w") as f:
+        f.write(issue_uuid)
+
+    if issue_uuid:
+        with open(LINEAR_REPORT_PATH, "w") as f:
+            f.write(linear_body)
+        with open(PR_REVIEW_REF_PATH, "w") as f:
+            f.write(
+                "<!-- qailify:review:v1 -->\n"
+                "## 🧪 QAIlify — QA Review Complete\n\n"
+                "---\n\n"
+                "### 📊 Summary\n"
+                f"{summary_line}\n\n"
+                "---\n\n"
+                f"Full report → [QA review on Linear]({issue_url})\n\n"
+                f"@{commenter} — ping me again with `@qailify review` after you push fixes."
+            )
+    else:
+        with open(LINEAR_REPORT_PATH, "w") as f:
+            f.write("")
+        with open(PR_REVIEW_REF_PATH, "w") as f:
+            f.write(linear_body)
+    print(f"Rendered review markdown from {REVIEW_RESULTS_PATH}")
+    return True
+
+
 def finalize_review() -> None:
     from upload_screenshots import SCREENSHOT_DIR, embed, upload_all
 
@@ -336,6 +605,10 @@ def finalize_review() -> None:
 
     if outcome != "success":
         _post_error_and_exit("review")
+
+    # New prompt contract: Claude writes compact JSON and finalize renders all
+    # Markdown. Legacy prompt outputs are still supported by the file fallback.
+    _render_review_files_from_json(pr_number)
 
     # Upload screenshots (Linear CDN primary, git branch fallback).
     all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
@@ -358,25 +631,23 @@ def finalize_review() -> None:
     footer = footer_block(total_usd=new_total)
 
     # Post the full report to Linear (if we have a ticket + key + report file).
-    linear_report = "/tmp/qailify-linear-report.md"
-    linear_uuid_file = "/tmp/qailify-linear-issue-uuid.txt"
     linear_url = None
     linear_ready = (
-        os.path.exists(linear_report)
-        and os.path.getsize(linear_report) > 0
-        and os.path.exists(linear_uuid_file)
+        os.path.exists(LINEAR_REPORT_PATH)
+        and os.path.getsize(LINEAR_REPORT_PATH) > 0
+        and os.path.exists(LINEAR_UUID_PATH)
         and linear_api_key
     )
     print(
         f"Linear report ready: {linear_ready} "
-        f"(report_exists={os.path.exists(linear_report)}, "
-        f"uuid_exists={os.path.exists(linear_uuid_file)}, "
+        f"(report_exists={os.path.exists(LINEAR_REPORT_PATH)}, "
+        f"uuid_exists={os.path.exists(LINEAR_UUID_PATH)}, "
         f"key={'set' if linear_api_key else 'unset'})"
     )
     if linear_ready:
-        with open(linear_uuid_file) as f:
+        with open(LINEAR_UUID_PATH) as f:
             issue_uuid = f.read().strip()
-        with open(linear_report) as f:
+        with open(LINEAR_REPORT_PATH) as f:
             body = embed(f.read().strip(), urls)
         # Strip marker — Linear renders HTML comments as visible text.
         body = (
@@ -384,18 +655,17 @@ def finalize_review() -> None:
             .replace("<!-- qailify:review:v1 -->", "")
             .strip()
         )
-        body += footer + artifact_note
+        body = linearize_github_mentions(body + footer + artifact_note)
         if issue_uuid:
             print(f"Posting to Linear issue {issue_uuid}")
             linear_url = _post_linear(body, issue_uuid, linear_api_key, pr_number)
             print(f"Linear comment URL: {linear_url}")
 
     # Post / update the PR comment.
-    pr_report = "/tmp/qailify-review-ref.md"
-    print(f"PR comment report exists: {os.path.exists(pr_report)}")
+    print(f"PR comment report exists: {os.path.exists(PR_REVIEW_REF_PATH)}")
     pr_comment_id = status_id
-    if os.path.exists(pr_report):
-        with open(pr_report) as f:
+    if os.path.exists(PR_REVIEW_REF_PATH):
+        with open(PR_REVIEW_REF_PATH) as f:
             body = embed(f.read().strip(), urls)
         if linear_url:
             # Swap the ticket-page URL for the specific comment URL.
