@@ -296,12 +296,12 @@ def plan_footer_block() -> str:
     return f"\n\n---\n{PLAN_FOOTER_MARKER}\n_" + " · ".join(parts) + "_"
 
 
-def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) -> str:
+def plan_reviewed_block(link_url: str, link_label: str) -> str:
     """Markered block stamped onto the plan comment after `@qailify review`.
 
     Renders as one line with the link, commenter, raw trigger, elapsed time,
-    and this run's API cost. `total_usd` remains accepted for older callers,
-    but the cumulative total is rendered by the plan-totals section only.
+    and this run's API cost. Cumulative totals are rendered by the
+    plan-totals section only.
     """
     if not link_url:
         return ""
@@ -377,8 +377,8 @@ def strip_from_marker(body: str, marker: str) -> str:
 
 PLAN_TOTALS_PATTERN = re.compile(
     rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n"
-    rf"(?:<!--\s*qailify:plan-total-usd:\s*([0-9.]+)\s*-->\s*)?"
-    rf"(?:_Total API cost on this PR: \$([0-9.]+)_)?"
+    rf"<!--\s*qailify:plan-total-usd:\s*([0-9.]+)\s*-->"
+    rf"(?:\s*\n_Total API cost on this PR: \$[0-9.]+_)?"
 )
 
 
@@ -390,10 +390,8 @@ def read_cumulative_cost(body: str) -> float:
     if not m:
         return 0.0
     try:
-        return float(next(value for value in m.groups() if value))
+        return float(m.group(1))
     except ValueError:
-        return 0.0
-    except StopIteration:
         return 0.0
 
 
@@ -427,20 +425,6 @@ def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
     if new_body != body:
         patch_comment(plan_id, new_body)
     return total
-
-
-def current_cumulative_cost(pr_number: str) -> float:
-    """Read the current cumulative cost from the latest plan comment on a PR."""
-    if not pr_number:
-        return 0.0
-    plan_id = find_comment_by_marker(pr_number, PLAN_MARKER, startswith=True)
-    if not plan_id:
-        return 0.0
-    try:
-        return read_cumulative_cost(get_comment_body(plan_id))
-    except Exception as e:
-        print(f"cost: failed reading cumulative total from plan {plan_id}: {e}", file=sys.stderr)
-        return 0.0
 
 
 def plan_edit_entry() -> str:

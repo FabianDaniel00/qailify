@@ -98,7 +98,7 @@ QAIlify finds and updates comments using `<!-- qailify:*:v1 -->` markers in the 
 | `qailify:plan:v1` | Claude output + finalize.py | Anchors the plan comment. `review` and `edit_plan` find the plan via this marker. **Must be line 1.** |
 | `qailify:status:v1` | post_status.py | Status comment for plan / edit_plan ("working on it" → success footer). |
 | `qailify:status:done:v1` | finalize.py | Replaces the status comment after edit_plan succeeds. |
-| `qailify:review:v1` | post_status.py + finalize.py | Review status comment. **Reused across re-runs** — find_existing_review_comment patches in place to avoid stacking. Also used as the marker on Linear-side comments. |
+| `qailify:review:v1` | post_status.py + finalize.py | Review status comment. **Reused across re-runs** — find_existing_review_comment patches in place to avoid stacking. Stripped before posting to Linear because Linear renders HTML comments visibly; Linear upserts use the visible QAIlify review heading + PR link instead. |
 | `qailify:invalid:v1` | post_invalid.py | "Unknown command" reply. Swept on the next valid trigger by every "first response" path (`sweep_stale_response_comments`). |
 | `qailify:no-plan:v1` | preflight.py | "No plan found" reply for review/edit_plan. Same sweep semantics as `invalid`. |
 | `qailify:error:v1` | finalize.py error_body | Error footer when Claude fails. **Swept on the next trigger** so only the latest error stays — no stacking. |
@@ -107,7 +107,7 @@ QAIlify finds and updates comments using `<!-- qailify:*:v1 -->` markers in the 
 `scripts/common.py` centralizes the helpers:
 
 - **Comment-finding & sweeping**: `find_comment_by_marker`, `sweep_marker_comments`, `sweep_stale_response_comments` (called by post_status / post_invalid / preflight to drop stale invalid/no-plan/error replies on every fresh trigger), `delete_comment_safe`.
-- **Footer rendering**: `footer_block(total_usd=...)` for status/Linear comments, `plan_footer_block` for the initial plan footer, `plan_edit_entry` for edit-history bullets, `plan_reviewed_block(total_usd=...)` for the Last reviewed link.
+- **Footer rendering**: `footer_block(total_usd=...)` for status/Linear comments, `plan_footer_block` for the initial plan footer, `plan_edit_entry` for edit-history bullets, `plan_reviewed_block()` for the Last reviewed link.
 - **Plan-comment surgery**: `strip_section(body, marker)` removes one named section while keeping subsequent sections (used to drop stale plan-reviewed without disturbing plan-totals); `strip_from_marker(body, marker)` drops everything from the marker to end (used to rebuild the entire footer region). The four-section footer spec lives in `ALL_SECTION_MARKERS`.
 - **Cost tracking**: `cost_usd()` returns this run's API cost as a float; `update_cumulative_cost(plan_id, increment_usd)` bumps the plan-totals section atomically and returns the new total. The plan comment is the single source of truth for cumulative cost — every successful finalize bumps it. Loading comments omit cumulative cost, and final comments show it only when it is positive and not redundant with the run API cost.
 - **Linear mention conversion**: `linearize_github_mentions()` swaps known GitHub
