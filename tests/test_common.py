@@ -311,18 +311,17 @@ def test_plan_reviewed_block_full(common_module, env, tmp_path):
     )
     assert "by @alice" in out
     assert "— `@qailify review`" in out
-    # Runtime line (after soft break)
-    assert "  \n_" in out
+    assert "  \n_" not in out
     assert "Generated in 5m 5s" in out
     assert "API cost: $0.3000" in out
-    assert "Total API cost on this PR: $0.4200" in out
+    assert "Total API cost" not in out
 
 
-def test_plan_reviewed_block_omits_total_matching_runtime_api_cost(common_module, env, tmp_path):
+def test_plan_reviewed_block_omits_cumulative_total(common_module, env, tmp_path):
     env.setenv("QAILIFY_COMMENTER", "alice")
     env.setenv("QAILIFY_TRIGGER", "@qailify review")
     _set_cost_file(tmp_path, [{"cost_usd": 0.30}])
-    out = common_module.plan_reviewed_block("https://linear.app/x", "QA review on Linear", 0.30)
+    out = common_module.plan_reviewed_block("https://linear.app/x", "QA review on Linear", 0.90)
     assert "API cost: $0.3000" in out
     assert "Total API cost" not in out
 
@@ -450,9 +449,10 @@ def test_update_cumulative_cost_creates_section(common_module, monkeypatch):
     total = common_module.update_cumulative_cost("123", 0.05)
     assert total == 0.05
     assert len(patches) == 1
-    assert "$0.0500" in patches[0][1]
-    assert "Total API cost on this PR: $0.0500" in patches[0][1]
+    assert "qailify:plan-total-usd: 0.0500" in patches[0][1]
+    assert "Total API cost" not in patches[0][1]
     assert common_module.PLAN_TOTALS_MARKER in patches[0][1]
+    assert common_module.read_cumulative_cost(patches[0][1]) == 0.05
 
 
 def test_update_cumulative_cost_bumps_existing(common_module, monkeypatch):
@@ -473,15 +473,16 @@ def test_update_cumulative_cost_empty_id(common_module):
 
 
 def test_update_cumulative_cost_zero_increment_returns_current(common_module, monkeypatch):
-    """Zero increment returns the current total. If the existing format already
-    matches the canonical `$X.XXXX` rendering, no patch is sent."""
+    """Zero increment returns the current total and preserves visible totals
+    from prior runs while adding hidden storage."""
     body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4200_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
     total = common_module.update_cumulative_cost("123", 0.0)
     assert total == 0.42
-    assert patches == []  # body already canonical → no patch
+    assert "qailify:plan-total-usd: 0.4200" in patches[0][1]
+    assert "Total API cost on this PR: $0.4200" in patches[0][1]
 
 
 def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):

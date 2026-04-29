@@ -344,6 +344,16 @@ def _compact(text: str) -> str:
     return re.sub(r"[^a-z0-9-]", "", (text or "").lower().replace(" ", "-"))
 
 
+def _identity_tokens(text: str) -> set[str]:
+    compacted = _compact(text)
+    alnum = re.sub(r"[^a-z0-9]", "", compacted)
+    stripped_digits = re.sub(r"\d+$", "", alnum)
+    tokens = {compacted, alnum}
+    if len(stripped_digits) >= 5:
+        tokens.add(stripped_digits)
+    return {token for token in tokens if token}
+
+
 def _known_github_logins(pr: dict) -> list[str]:
     logins = set()
     for value in (
@@ -368,18 +378,20 @@ def _known_github_logins(pr: dict) -> list[str]:
 def _resolve_linear_mentions(logins: list[str], users: list[dict]) -> dict[str, str]:
     mention_map = {}
     for login in logins:
-        target = login.lower()
+        target_tokens = _identity_tokens(login)
         for user in users:
             url = user.get("url") or ""
             if not url:
                 continue
-            names = [
+            user_tokens = set()
+            for name in (
                 _profile_slug(url),
-                (user.get("email") or "").split("@")[0].lower(),
-                _compact(user.get("name") or ""),
-                _compact(user.get("displayName") or ""),
-            ]
-            if target in names:
+                (user.get("email") or "").split("@")[0],
+                user.get("name") or "",
+                user.get("displayName") or "",
+            ):
+                user_tokens.update(_identity_tokens(name))
+            if target_tokens & user_tokens:
                 mention_map[login] = url
                 break
     return mention_map

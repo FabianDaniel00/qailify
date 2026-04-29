@@ -279,8 +279,8 @@ def test_stamp_review_link_prefers_linear(fz, monkeypatch):
     assert "QA review on Linear" in patches[0][1]
     # Plan-totals (the literal body we set up) stays at the very end.
     assert patches[0][1].rstrip().endswith("$0.42_")
-    # The new plan-reviewed block carries the formatted total.
-    assert "$0.4200" in patches[0][1]
+    # The review block no longer duplicates the cumulative total.
+    assert patches[0][1].count("Total API cost on this PR") == 1
 
 
 def test_stamp_review_link_falls_back_to_pr(fz, monkeypatch):
@@ -307,7 +307,7 @@ def test_stamp_review_link_replaces_existing(fz, monkeypatch):
     assert "old" not in new_body
     assert "https://new" in new_body
     assert new_body.count(fz.PLAN_REVIEWED_MARKER) == 1
-    assert "$0.2000" in new_body
+    assert "Total API cost on this PR: $0.10" in new_body
 
 
 # ---- _append_plan_edit_entry -------------------------------------------
