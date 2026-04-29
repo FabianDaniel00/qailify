@@ -102,7 +102,7 @@ accumulates four independent metadata sections that grow as you work:
   the review, and that run's runtime + cumulative-to-date cost. Removed when
   `@qailify edit_plan` rewrites the plan body, since the prior review no longer
   applies.
-- **Cumulative API cost** — total spend across **every** QAIlify run on this PR
+- **Total API cost on this PR** — total spend across **every** QAIlify run on this PR
   (plan + every edit + every review). The same total is also surfaced in the
   PR review-reference comment and in the Linear/PR full report.
 
@@ -119,5 +119,5 @@ or `<!-- qailify:no-plan:v1 -->` reply) so the thread stays clean.
 | Plan posts but is generic / ignores the Linear ticket    | Linear auto-comment didn't fire, or `LINEAR_API_KEY` is invalid. Check the job logs.           |
 | Review fails with `ECONNREFUSED`                         | `start-app-cmd` didn't bring up the app. Check the `app log` tail at the end of the review job. |
 | Review skips all steps                                   | Plan body couldn't be parsed. Ensure the plan still has the `<!-- qailify:plan:v1 -->` marker. |
-| Screenshots missing from Linear                          | No `LINEAR_API_KEY` → bot falls back to `raw.githubusercontent.com` URLs which private-repo viewers in Linear can't load. Fix by providing the key. |
+| Screenshots missing from Linear                          | Linear upload failed or no `LINEAR_API_KEY` was provided. Use the linked Actions artifact; PR fallback screenshots use the `qailify-screenshots` branch. |
 | Comments post as `github-actions[bot]` despite App config | App-id or app-private-key invalid (revoked, malformed, expired). The action degrades to `github.token` automatically. Check the `app-token` step in the run logs to confirm. |
