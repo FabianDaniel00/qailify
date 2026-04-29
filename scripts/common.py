@@ -221,9 +221,9 @@ def plan_footer_block() -> str:
 def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) -> str:
     """Markered block stamped onto the plan comment after `@qailify review`.
 
-    Renders as a header line (link + commenter + raw trigger) and a runtime
-    line (elapsed · cost · cumulative). `total_usd` is the cumulative cost
-    across all QAIlify runs on this PR (omitted if 0 or equal to this run).
+    Renders as one line with the link, commenter, raw trigger, elapsed time,
+    and this run's API cost. `total_usd` remains accepted for older callers,
+    but the cumulative total is rendered by the plan-totals section only.
     """
     if not link_url:
         return ""
@@ -237,13 +237,9 @@ def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) 
         head += f" — `{trigger}`"
 
     runtime = _runtime_parts()
-    if total_part := total_cost_part(total_usd, current_usd=cost_usd()):
-        runtime.append(total_part)
-
     body = head
     if runtime:
-        # Trailing two spaces force a soft line break in GitHub Markdown.
-        body += "  \n_" + " · ".join(runtime) + "_"
+        body += " · _" + " · ".join(runtime) + "_"
     return f"\n\n{PLAN_REVIEWED_MARKER}\n{body}"
 
 
@@ -302,7 +298,9 @@ def strip_from_marker(body: str, marker: str) -> str:
 
 
 PLAN_TOTALS_PATTERN = re.compile(
-    rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n_Total API cost on this PR: \$([0-9.]+)_"
+    rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n"
+    rf"(?:<!--\s*qailify:plan-total-usd:\s*([0-9.]+)\s*-->\s*)?"
+    rf"(?:_Total API cost on this PR: \$([0-9.]+)_)?"
 )
 
 
@@ -314,9 +312,19 @@ def read_cumulative_cost(body: str) -> float:
     if not m:
         return 0.0
     try:
-        return float(m.group(1))
+        return float(next(value for value in m.groups() if value))
     except ValueError:
         return 0.0
+    except StopIteration:
+        return 0.0
+
+
+def plan_totals_block(total_usd: float, current_usd: float = 0.0) -> str:
+    """Plan-totals storage block, with a visible line only when useful."""
+    block = f"{PLAN_TOTALS_MARKER}\n<!-- qailify:plan-total-usd: {total_usd:.4f} -->"
+    if total_part := total_cost_part(total_usd, current_usd=current_usd):
+        block += f"\n_{total_part}_"
+    return block
 
 
 def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
@@ -329,10 +337,11 @@ def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
     if not plan_id:
         return 0.0
     body = get_comment_body(plan_id)
-    total = read_cumulative_cost(body) + max(increment_usd, 0.0)
+    current_usd = max(increment_usd, 0.0)
+    total = read_cumulative_cost(body) + current_usd
     if total <= 0:
         return 0.0
-    new_block = f"{PLAN_TOTALS_MARKER}\n_Total API cost on this PR: ${total:.4f}_"
+    new_block = plan_totals_block(total, current_usd=current_usd)
     if PLAN_TOTALS_PATTERN.search(body):
         new_body = PLAN_TOTALS_PATTERN.sub(new_block, body, count=1)
     else:

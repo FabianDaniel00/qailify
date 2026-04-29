@@ -102,7 +102,7 @@ QAIlify finds and updates comments using `<!-- qailify:*:v1 -->` markers in the 
 | `qailify:invalid:v1` | post_invalid.py | "Unknown command" reply. Swept on the next valid trigger by every "first response" path (`sweep_stale_response_comments`). |
 | `qailify:no-plan:v1` | preflight.py | "No plan found" reply for review/edit_plan. Same sweep semantics as `invalid`. |
 | `qailify:error:v1` | finalize.py error_body | Error footer when Claude fails. **Swept on the next trigger** so only the latest error stays — no stacking. |
-| `qailify:plan-footer:v1` / `qailify:plan-edits:v1` / `qailify:plan-reviewed:v1` / `qailify:plan-totals:v1` | finalize.py + edit_plan prompt | Four independent footer sections on the plan comment: (1) original `@qailify plan` trigger info, (2) edit history, (3) latest review link, (4) cumulative API cost across every QAIlify run on this PR. Each can be added/refreshed/dropped independently. The plan-totals total is also surfaced in final review comments when it is positive and not the same as that run's API cost. |
+| `qailify:plan-footer:v1` / `qailify:plan-edits:v1` / `qailify:plan-reviewed:v1` / `qailify:plan-totals:v1` | finalize.py + edit_plan prompt | Four independent footer sections on the plan comment: (1) original `@qailify plan` trigger info, (2) edit history, (3) latest review link, (4) cumulative API cost across every QAIlify run on this PR. Each can be added/refreshed/dropped independently. The plan-totals total is stored even when hidden, and is visible in plan and final comments only when it is positive and not the same as that run's API cost. |
 
 `scripts/common.py` centralizes the helpers:
 

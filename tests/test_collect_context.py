@@ -355,6 +355,14 @@ def test_resolve_linear_mentions_skips_users_without_profile_url(cc):
     assert cc._resolve_linear_mentions(["alice"], [{"email": "alice@example.com"}]) == {}
 
 
+def test_resolve_linear_mentions_matches_display_name_without_trailing_digits(cc):
+    out = cc._resolve_linear_mentions(
+        ["FabianDaniel00"],
+        [{"displayName": "Fabian Daniel", "url": "https://linear.app/acme/profiles/fabian"}],
+    )
+    assert out == {"FabianDaniel00": "https://linear.app/acme/profiles/fabian"}
+
+
 def test_render_markdown_includes_core_context(cc):
     md = cc.render_markdown(
         {
