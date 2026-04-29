@@ -31,6 +31,7 @@ from common import (
     plan_reviewed_block,
     post_comment,
     read_context_json,
+    redact_sensitive_text,
     repo,
     run_id,
     run_url,
@@ -127,11 +128,21 @@ def _patch_edit_plan_from_file(status_id: str) -> bool:
     return True
 
 
+def _post_contract_error_and_exit(command: str, message: str) -> None:
+    """Convert a prompt-output contract failure into the normal error comment."""
+    previous = os.environ.get("CLAUDE_OUTPUT", "").strip()
+    os.environ["CLAUDE_OUTPUT"] = f"{previous}\n{message}".strip() if previous else message
+    print(message, file=sys.stderr)
+    _post_error_and_exit(command)
+
+
 def error_body(command: str, commenter: str, claude_output: str) -> str:
+    reason = _error_reason(command, claude_output)
     parts = [
         "<!-- qailify:error:v1 -->\n",
         f"## ❌ QAIlify — error in `{command}`\n\n",
         f"Something went wrong. @{commenter}, see the [workflow logs]({run_url()}).\n",
+        f"\n**Likely cause:** {reason}\n",
     ]
     if e := elapsed_str():
         parts.append(f"_Failed after {e}_\n")
@@ -144,7 +155,40 @@ def error_body(command: str, commenter: str, claude_output: str) -> str:
         + ", or Claude hit the turn limit — if the latter, run the command again."
     )
     parts.append(f"\n> _Common causes: {common_causes}_")
-    return "".join(parts) + footer_block()
+    return "".join(parts) + footer_block(include_elapsed=False)
+
+
+def _error_reason(command: str, claude_output: str) -> str:
+    """Best-effort one-line reason for the user-facing error comment."""
+    text = (claude_output or "").strip()
+    lower = text.lower()
+    if "anthropic_api_key" in lower or "api key" in lower or "authentication" in lower:
+        return "Claude authentication failed; check the `ANTHROPIC_API_KEY` secret."
+    if "rate limit" in lower or "429" in lower:
+        return "Claude API rate limiting stopped the run."
+    if "credit" in lower or "billing" in lower or "quota" in lower:
+        return "Claude API billing or quota limits stopped the run."
+    if "max turns" in lower or "turn limit" in lower or "too many turns" in lower:
+        return "Claude hit the turn limit before finishing."
+    if "timed out" in lower or "timeout" in lower:
+        return "A command timed out before QAIlify could finish."
+    if command == "review" and any(
+        needle in lower
+        for needle in (
+            "app failed to start",
+            "connection refused",
+            "err_connection_refused",
+            "econnrefused",
+            "start_app_cmd",
+            "npm error",
+        )
+    ):
+        return "The app failed to start or was unreachable during the browser review."
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith(("```", "{", "}", "[")):
+            return line[:180] + ("…" if len(line) > 180 else "")
+    return "QAIlify did not receive a detailed error from Claude; check the workflow logs."
 
 
 def _stamp_plan_initial_footer(status_id: str) -> None:
@@ -171,29 +215,15 @@ def _append_plan_edit_entry() -> None:
         print("edit entry empty (no commenter/trigger) — skipping plan history update")
         return
 
-    existing_footer = ""
-    if os.path.exists(PLAN_PRE_EDIT_PATH):
-        with open(PLAN_PRE_EDIT_PATH) as f:
-            pre_body = f.read()
-        if PLAN_FOOTER_MARKER in pre_body:
-            existing_footer = pre_body[pre_body.index(PLAN_FOOTER_MARKER) :].rstrip()
-            # Drop only the stale plan-reviewed section; keep plan-totals.
-            existing_footer = strip_section(existing_footer, PLAN_REVIEWED_MARKER)
-        else:
-            print(
-                f"pre-edit body has no {PLAN_FOOTER_MARKER} — legacy plan, "
-                f"original trigger info unavailable"
-            )
-    else:
-        print(
-            f"no pre-edit capture at {PLAN_PRE_EDIT_PATH} — falling back to "
-            f"empty footer (history starts here)"
-        )
-
-    if not existing_footer:
-        existing_footer = (
-            f"{PLAN_FOOTER_MARKER}\n_Original `@qailify plan` trigger info unavailable_"
-        )
+    if not os.path.exists(PLAN_PRE_EDIT_PATH):
+        raise RuntimeError(f"Missing pre-edit plan capture at {PLAN_PRE_EDIT_PATH}.")
+    with open(PLAN_PRE_EDIT_PATH) as f:
+        pre_body = f.read()
+    if PLAN_FOOTER_MARKER not in pre_body:
+        raise RuntimeError(f"{PLAN_PRE_EDIT_PATH} does not contain {PLAN_FOOTER_MARKER}.")
+    existing_footer = pre_body[pre_body.index(PLAN_FOOTER_MARKER) :].rstrip()
+    # Drop only the stale plan-reviewed section; keep plan-totals.
+    existing_footer = strip_section(existing_footer, PLAN_REVIEWED_MARKER)
 
     if PLAN_EDITS_MARKER in existing_footer:
         # The edits section already exists — splice the new bullet in just
@@ -229,13 +259,12 @@ def _append_plan_edit_entry() -> None:
 
 
 def _stamp_review_link_on_plan(
-    plan_id: str, linear_url: str | None, pr_comment_url: str | None, total_usd: float = 0.0
+    plan_id: str, linear_url: str | None, pr_comment_url: str | None
 ) -> None:
     """`@qailify review` success: stamp/refresh the `Last reviewed: …` link
     section on the plan comment. Links to Linear when available, otherwise to
     the PR review-reference comment. No-op if no plan comment exists.
-    Surfaces who triggered the review, this run's runtime/cost, and the
-    cumulative cost across the PR.
+    Surfaces who triggered the review and this run's runtime/cost.
     """
     if not plan_id:
         print("no plan comment found — skipping review-link stamp")
@@ -248,7 +277,7 @@ def _stamp_review_link_on_plan(
         print("no review link available — skipping plan stamp")
         return
 
-    block = plan_reviewed_block(link_url, link_label, total_usd=total_usd)
+    block = plan_reviewed_block(link_url, link_label)
     if not block:
         return
 
@@ -312,16 +341,35 @@ def finalize_simple() -> None:
 
     if command == "plan" and status_id:
         # Claude writes the plan body to /tmp; finalize owns GitHub patching.
-        # If an older prompt already patched the comment, this no-ops cleanly.
-        _patch_plan_from_file(status_id)
+        try:
+            patched = _patch_plan_from_file(status_id)
+        except RuntimeError as e:
+            _post_contract_error_and_exit(command, str(e))
+        if not patched:
+            _post_contract_error_and_exit(
+                command,
+                f"Claude reported success but did not write {PLAN_OUTPUT_PATH}.",
+            )
         _stamp_plan_initial_footer(status_id)
         update_cumulative_cost(status_id, this_run)
     elif command == "edit_plan":
         # Order: patch plan from the model output -> stamp the status pointer
         # -> rebuild plan-footer + plan-edits -> bump plan-totals.
-        _patch_edit_plan_from_file(status_id)
+        patched = False
+        try:
+            patched = _patch_edit_plan_from_file(status_id)
+        except RuntimeError as e:
+            _post_contract_error_and_exit(command, str(e))
+        if not patched:
+            _post_contract_error_and_exit(
+                command,
+                f"Claude reported success but did not write {PLAN_UPDATED_OUTPUT_PATH}.",
+            )
         _stamp_simple_footer(status_id, "status-pointer")
-        _append_plan_edit_entry()
+        try:
+            _append_plan_edit_entry()
+        except RuntimeError as e:
+            _post_contract_error_and_exit(command, str(e))
         plan_id = _find_plan_comment()
         if plan_id:
             update_cumulative_cost(plan_id, this_run)
@@ -369,6 +417,7 @@ def _post_linear(
 ) -> str | None:
     """Upsert the Linear review comment. Returns the comment URL or None on
     any failure (caller falls back to PR-only comment + PR review-link)."""
+    report_body = redact_sensitive_text(report_body)
     q = {"query": f'{{ issue(id: "{issue_uuid}") {{ comments {{ nodes {{ id body }} }} }} }}'}
     nodes = (_linear_graphql(q, linear_api_key).get("issue") or {}).get("comments", {}).get(
         "nodes"
@@ -377,9 +426,7 @@ def _post_linear(
     existing_id = None
     for n in nodes:
         body = n.get("body", "")
-        if "<!-- qailify:review:v1 -->" in body or (
-            f"[PR #{pr_number}]" in body and "🧪 QA Review" in body
-        ):
+        if f"[PR #{pr_number}]" in body and "🧪 QA Review" in body:
             existing_id = n["id"]
             break
 
@@ -406,13 +453,11 @@ def _post_linear(
 
 
 def _upload_urls(upload_result: dict, destination: str) -> dict[str, str]:
-    """Return one destination map from upload_all(), accepting older flat maps."""
+    """Return one destination map from upload_all()."""
     if not isinstance(upload_result, dict):
         return {}
-    if "linear" in upload_result or "github" in upload_result:
-        urls = upload_result.get(destination) or {}
-        return urls if isinstance(urls, dict) else {}
-    return upload_result if all(isinstance(v, str) for v in upload_result.values()) else {}
+    urls = upload_result.get(destination) or {}
+    return urls if isinstance(urls, dict) else {}
 
 
 def _strip_plan_autogen_sections(body: str) -> str:
@@ -464,75 +509,58 @@ def _status_label(status: str) -> str:
 
 
 def _acceptance_label(status: str) -> str:
-    return "❌ Not met" if (status or "").lower() in {"not_met", "not met", "fail"} else "✅ Met"
+    return "❌ Not met" if (status or "").lower() == "not_met" else "✅ Met"
 
 
 def _summary_counts(payload: dict) -> tuple[int, int, int]:
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    if summary:
-        return (
-            int(summary.get("passed") or summary.get("pass") or 0),
-            int(summary.get("failed") or summary.get("fail") or 0),
-            int(summary.get("warnings") or summary.get("warn") or 0),
-        )
-    passed = failed = warnings = 0
-    for item in payload.get("results") or []:
-        status = (item.get("status") or "").lower()
-        if status in {"fail", "failed", "failure"}:
-            failed += 1
-        elif status in {"warn", "warning"}:
-            warnings += 1
-        else:
-            passed += 1
-    return passed, failed, warnings
+    summary = payload.get("summary")
+    if not isinstance(summary, dict):
+        raise RuntimeError(f"{REVIEW_RESULTS_PATH} missing summary object.")
+    missing = [key for key in ("passed", "failed", "warnings") if key not in summary]
+    if missing:
+        raise RuntimeError(f"{REVIEW_RESULTS_PATH} summary missing: {', '.join(missing)}.")
+    return int(summary["passed"]), int(summary["failed"]), int(summary["warnings"])
 
 
 def _result_lines(results: list[dict]) -> list[str]:
     lines = []
     for item in results:
-        step = item.get("step") or item.get("label") or "?"
-        label = item.get("label") or f"Step {step}"
-        if not str(label).lower().startswith("step") and not str(label).lower().startswith(
-            "cross-browser"
-        ):
-            label = f"Step {label}"
-        note = str(item.get("note") or item.get("evidence") or "").strip() or "No note provided."
+        step = item.get("step") or "?"
+        label = f"Step {step}"
+        note = str(item.get("note") or "").strip() or "No note provided."
         screenshot = item.get("screenshot") or ""
         suffix = f" 📸 {screenshot}" if screenshot else ""
         lines.append(
             f"- **{label}** — {_status_label(item.get('status', 'pass'))} — {note}{suffix}"
         )
         console_entries = item.get("console") or []
-        if isinstance(console_entries, str):
-            console_entries = [console_entries]
         for entry in console_entries:
             if entry:
                 lines.append(f"  - **Console:** {entry}")
-    return lines or ["- **Step ?** — ⚠️ Warning — No structured results were provided."]
+    return lines
 
 
-def _acceptance_lines(payload: dict, plan_acceptance: list[str]) -> list[str]:
-    supplied = payload.get("acceptance") or []
-    if supplied:
-        lines = []
-        for item in supplied:
-            criterion = str(item.get("criterion") or "").strip()
-            evidence = str(item.get("evidence") or "").strip() or "No evidence provided."
-            lines.append(
-                f"- **{criterion}** — {_acceptance_label(item.get('status', 'met'))} — {evidence}."
-            )
-        return lines
-    return [
-        f"- **{criterion}** — ✅ Met — Covered by the executed review."
-        for criterion in plan_acceptance
-    ]
+def _acceptance_lines(payload: dict) -> list[str]:
+    supplied = payload.get("acceptance")
+    if not isinstance(supplied, list):
+        raise RuntimeError(f"{REVIEW_RESULTS_PATH} missing acceptance list.")
+    lines = []
+    for item in supplied:
+        criterion = str(item.get("criterion") or "").strip()
+        evidence = str(item.get("evidence") or "").strip() or "No evidence provided."
+        lines.append(
+            f"- **{criterion}** — {_acceptance_label(item.get('status', 'met'))} — {evidence}."
+        )
+    return lines
 
 
 def _render_review_files_from_json(pr_number: str) -> bool:
     if not os.path.exists(REVIEW_RESULTS_PATH):
-        return False
+        raise RuntimeError(f"Claude reported success but did not write {REVIEW_RESULTS_PATH}.")
     with open(REVIEW_RESULTS_PATH) as f:
         payload = json.load(f)
+    if not isinstance(payload.get("results"), list):
+        raise RuntimeError(f"{REVIEW_RESULTS_PATH} missing results list.")
     context = read_context_json()
     pr = context.get("pr") or {}
     linear = context.get("linear") or {}
@@ -543,7 +571,7 @@ def _render_review_files_from_json(pr_number: str) -> bool:
 
     plan_id = _find_plan_comment()
     plan_body = get_comment_body(plan_id) if plan_id else ""
-    plan_for_report, plan_acceptance = _split_plan_and_acceptance(plan_body)
+    plan_for_report, _plan_acceptance = _split_plan_and_acceptance(plan_body)
     passed, failed, warnings = _summary_counts(payload)
     summary_line = f"**{passed} passed / {failed} failed / {warnings} warnings**"
 
@@ -563,7 +591,7 @@ def _render_review_files_from_json(pr_number: str) -> bool:
             "",
             "---",
             "### ✅ Acceptance",
-            *_acceptance_lines(payload, plan_acceptance),
+            *_acceptance_lines(payload),
             "",
             "---",
             "### 📊 Summary",
@@ -616,44 +644,14 @@ def finalize_review() -> None:
     if outcome != "success":
         _post_error_and_exit("review")
 
-    # New prompt contract: Claude writes compact JSON and finalize renders all
-    # Markdown. Legacy prompt outputs are still supported by the file fallback.
-    _render_review_files_from_json(pr_number)
+    # Claude writes compact JSON and finalize renders all Markdown.
+    try:
+        _render_review_files_from_json(pr_number)
+    except (OSError, json.JSONDecodeError, RuntimeError, TypeError, ValueError) as e:
+        _post_contract_error_and_exit("review", str(e))
 
-    # Upload screenshots (Linear CDN primary, git branch fallback).
-    all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
-    screenshot_names = [os.path.basename(p) for p in all_pngs]
-    print(f"Screenshots to upload: {len(all_pngs)}")
-    upload_result = upload_all(repo(), pr_number, run_id(), linear_api_key, git_token)
-    linear_urls = _upload_urls(upload_result, "linear")
-    github_urls = _upload_urls(upload_result, "github")
-    pr_urls = {**linear_urls, **github_urls}
-    print(
-        "Screenshots uploaded: "
-        f"linear={len(linear_urls)} github={len(github_urls)} "
-        f"usable_for_pr={len(pr_urls)} / {len(all_pngs)}"
-    )
-    missing_linear = [fn for fn in screenshot_names if fn not in linear_urls]
-    missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
-    if missing_linear:
-        print(f"Missing Linear screenshot URLs for: {missing_linear}")
-    if missing_pr:
-        print(f"Missing PR screenshot URLs for: {missing_pr}")
-
-    def artifact_note(missing: list[str]) -> str:
-        return (
-            f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
-            if missing
-            else ""
-        )
-
-    # Bump the cumulative cost on the plan comment FIRST so the new total can
-    # be threaded through every comment we stamp (PR + Linear + plan).
-    plan_id = _find_plan_comment()
-    new_total = update_cumulative_cost(plan_id, cost_usd()) if plan_id else 0.0
-    footer = footer_block(total_usd=new_total)
-
-    # Post the full report to Linear (if we have a ticket + key + report file).
+    # Work out Linear routing before uploads. When Linear is the primary
+    # destination, we skip GitHub screenshot upload unless Linear posting fails.
     linear_url = None
     context = read_context_json()
     linear_context = context.get("linear") or {}
@@ -677,6 +675,42 @@ def finalize_review() -> None:
         f"report_exists={report_exists} report_size={report_size} "
         f"ready={linear_ready}"
     )
+
+    # Upload screenshots (Linear CDN primary, git branch fallback).
+    all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
+    screenshot_names = [os.path.basename(p) for p in all_pngs]
+    print(f"Screenshots to upload: {len(all_pngs)}")
+    initial_git_token = "" if linear_ready else git_token
+    upload_result = upload_all(repo(), pr_number, run_id(), linear_api_key, initial_git_token)
+    linear_urls = _upload_urls(upload_result, "linear")
+    github_urls = _upload_urls(upload_result, "github")
+    pr_urls = {**linear_urls, **github_urls}
+    print(
+        "Screenshots uploaded: "
+        f"linear={len(linear_urls)} github={len(github_urls)} "
+        f"usable_for_pr={len(pr_urls)} / {len(all_pngs)}"
+    )
+    missing_linear = [fn for fn in screenshot_names if fn not in linear_urls]
+    missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
+    if missing_linear:
+        print(f"Missing Linear screenshot URLs for: {missing_linear}")
+    if missing_pr and not linear_ready:
+        print(f"Missing PR screenshot URLs for: {missing_pr}")
+
+    def artifact_note(missing: list[str]) -> str:
+        return (
+            f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
+            if missing
+            else ""
+        )
+
+    # Bump the cumulative cost on the plan comment FIRST so the new total can
+    # be threaded through every comment we stamp (PR + Linear + plan).
+    plan_id = _find_plan_comment()
+    new_total = update_cumulative_cost(plan_id, cost_usd()) if plan_id else 0.0
+    footer = footer_block(total_usd=new_total)
+
+    # Post the full report to Linear (if we have a ticket + key + report file).
     if linear_ready:
         with open(LINEAR_REPORT_PATH) as f:
             body = embed(f.read().strip(), linear_urls)
@@ -692,6 +726,15 @@ def finalize_review() -> None:
         print(f"Linear comment URL: {linear_url or 'not posted'}")
     elif linear_api_key and linked_refs:
         print("Linear API key is set but no resolved issue UUID/report is ready; using PR fallback")
+
+    if linear_ready and not linear_url and git_token:
+        print("Linear post failed; uploading screenshots to GitHub for PR fallback")
+        github_upload = upload_all(repo(), pr_number, run_id(), "", git_token)
+        github_urls.update(_upload_urls(github_upload, "github"))
+        pr_urls = {**linear_urls, **github_urls}
+        missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
+        if missing_pr:
+            print(f"Missing PR screenshot URLs for: {missing_pr}")
 
     # Post / update the PR comment.
     print(f"PR comment report exists: {os.path.exists(PR_REVIEW_REF_PATH)}")
@@ -729,7 +772,7 @@ def finalize_review() -> None:
         if pr_comment_id
         else None
     )
-    _stamp_review_link_on_plan(plan_id, linear_url, pr_comment_url, total_usd=new_total)
+    _stamp_review_link_on_plan(plan_id, linear_url, pr_comment_url)
 
 
 def main() -> None:

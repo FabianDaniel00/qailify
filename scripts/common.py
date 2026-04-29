@@ -11,6 +11,7 @@ import tempfile
 import time
 
 CONTEXT_JSON_PATH = "/tmp/qailify-context.json"
+REDACTED_SECRET = "[redacted]"
 
 
 def repo() -> str:
@@ -102,6 +103,72 @@ def cost_str_from(cost: float) -> str:
     return f"${cost:.4f}" if cost > 0 else ""
 
 
+PASSWORD_VALUE_RE = re.compile(
+    r"(?i)(\b(?:password|passcode|passwd|pwd)\b(?!-)(?:\s*(?::|=|is|with|using)|\s+)\s*)"
+    r"(`[^`\n]+`|\"[^\"\n]+\"|'[^'\n]+'|[^\s,;.)]+)"
+)
+PASSWORD_JSON_RE = re.compile(
+    r"(?i)((?:\"|')?(?:password|passcode|passwd|pwd)(?:\"|')?\s*:\s*)"
+    r"(`[^`\n]+`|\"[^\"\n]+\"|'[^'\n]+'|[^\s,;.)]+)"
+)
+PASSWORD_STOPWORDS = {
+    "and",
+    "or",
+    "to",
+    "for",
+    "with",
+    "is",
+    "was",
+    "are",
+    "required",
+    "needed",
+}
+
+
+def _strip_secret_quotes(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "`\"'":
+        return value[1:-1]
+    return value
+
+
+def _redact_password_match(match: re.Match[str]) -> str:
+    prefix, raw_value = match.group(1), match.group(2)
+    value = _strip_secret_quotes(raw_value).strip()
+    if not value or value.lower() in PASSWORD_STOPWORDS:
+        return match.group(0)
+    if len(raw_value) >= 2 and raw_value[0] == raw_value[-1] and raw_value[0] in "`\"'":
+        return f"{prefix}{raw_value[0]}{REDACTED_SECRET}{raw_value[-1]}"
+    return f"{prefix}{REDACTED_SECRET}"
+
+
+def _login_password_values() -> set[str]:
+    prompt = os.environ.get("QAILIFY_APP_LOGIN_PROMPT", "")
+    values = set()
+    for pattern in (PASSWORD_JSON_RE, PASSWORD_VALUE_RE):
+        for match in pattern.finditer(prompt):
+            value = _strip_secret_quotes(match.group(2)).strip()
+            if value and value.lower() not in PASSWORD_STOPWORDS:
+                values.add(value)
+    return values
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Redact login passwords before posting public/Linear comments."""
+    if not text:
+        return text
+    redacted = PASSWORD_JSON_RE.sub(_redact_password_match, text)
+    redacted = PASSWORD_VALUE_RE.sub(_redact_password_match, redacted)
+    for value in sorted(_login_password_values(), key=len, reverse=True):
+        if len(value) < 4:
+            continue
+        pattern = re.compile(
+            rf"(?<![A-Za-z0-9_-]){re.escape(value)}(?![A-Za-z0-9_-])",
+            re.IGNORECASE,
+        )
+        redacted = pattern.sub(REDACTED_SECRET, redacted)
+    return redacted
+
+
 def trigger_str() -> str:
     r"""`Triggered by @<user>: \`@qailify …\`` snippet for footers, or ''."""
     commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
@@ -115,16 +182,21 @@ def trigger_str() -> str:
     return f"Triggered by @{commenter}"
 
 
-def _runtime_parts() -> list[str]:
+def _runtime_parts(*, include_elapsed: bool = True) -> list[str]:
     parts = []
-    if e := elapsed_str():
+    if include_elapsed and (e := elapsed_str()):
         parts.append(f"Generated in {e}")
     if c := cost_str():
         parts.append(f"API cost: {c}")
     return parts
 
 
-def footer_block(*, include_runtime: bool = True, total_usd: float | None = None) -> str:
+def footer_block(
+    *,
+    include_runtime: bool = True,
+    include_elapsed: bool = True,
+    total_usd: float | None = None,
+) -> str:
     """Footer block stamped on QAIlify-posted comments.
 
     The trigger line (commenter + raw `@qailify …`) is always shown when
@@ -138,12 +210,18 @@ def footer_block(*, include_runtime: bool = True, total_usd: float | None = None
         parts.append(t)
     runtime_cost = cost_usd() if include_runtime else None
     if include_runtime:
-        parts.extend(_runtime_parts())
-    if total_usd is not None and (
-        total_part := total_cost_part(total_usd, current_usd=runtime_cost)
-    ):
-        parts.append(total_part)
-    return ("\n\n---\n_" + " · ".join(parts) + "_") if parts else ""
+        parts.extend(_runtime_parts(include_elapsed=include_elapsed))
+    total_part = (
+        total_cost_part(total_usd, current_usd=runtime_cost) if total_usd is not None else ""
+    )
+    if not parts and not total_part:
+        return ""
+    lines = []
+    if parts:
+        lines.append("_" + " · ".join(parts) + "_")
+    if total_part:
+        lines.append(f"_{total_part}_")
+    return "\n\n---\n" + "\n".join(lines)
 
 
 # Plan-comment-specific footer with markers so `@qailify edit_plan` can append
@@ -218,12 +296,12 @@ def plan_footer_block() -> str:
     return f"\n\n---\n{PLAN_FOOTER_MARKER}\n_" + " · ".join(parts) + "_"
 
 
-def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) -> str:
+def plan_reviewed_block(link_url: str, link_label: str) -> str:
     """Markered block stamped onto the plan comment after `@qailify review`.
 
     Renders as one line with the link, commenter, raw trigger, elapsed time,
-    and this run's API cost. `total_usd` remains accepted for older callers,
-    but the cumulative total is rendered by the plan-totals section only.
+    and this run's API cost. Cumulative totals are rendered by the
+    plan-totals section only.
     """
     if not link_url:
         return ""
@@ -299,8 +377,8 @@ def strip_from_marker(body: str, marker: str) -> str:
 
 PLAN_TOTALS_PATTERN = re.compile(
     rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n"
-    rf"(?:<!--\s*qailify:plan-total-usd:\s*([0-9.]+)\s*-->\s*)?"
-    rf"(?:_Total API cost on this PR: \$([0-9.]+)_)?"
+    rf"<!--\s*qailify:plan-total-usd:\s*([0-9.]+)\s*-->"
+    rf"(?:\s*\n_Total API cost on this PR: \$[0-9.]+_)?"
 )
 
 
@@ -312,10 +390,8 @@ def read_cumulative_cost(body: str) -> float:
     if not m:
         return 0.0
     try:
-        return float(next(value for value in m.groups() if value))
+        return float(m.group(1))
     except ValueError:
-        return 0.0
-    except StopIteration:
         return 0.0
 
 
@@ -351,20 +427,6 @@ def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
     return total
 
 
-def current_cumulative_cost(pr_number: str) -> float:
-    """Read the current cumulative cost from the latest plan comment on a PR."""
-    if not pr_number:
-        return 0.0
-    plan_id = find_comment_by_marker(pr_number, PLAN_MARKER, startswith=True)
-    if not plan_id:
-        return 0.0
-    try:
-        return read_cumulative_cost(get_comment_body(plan_id))
-    except Exception as e:
-        print(f"cost: failed reading cumulative total from plan {plan_id}: {e}", file=sys.stderr)
-        return 0.0
-
-
 def plan_edit_entry() -> str:
     """One bullet for the plan comment's edit history, or ''."""
     commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
@@ -385,7 +447,7 @@ def plan_edit_entry() -> str:
 
 def _gh_input_json(body: str) -> str:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-        json.dump({"body": body}, f)
+        json.dump({"body": redact_sensitive_text(body)}, f)
         return f.name
 
 

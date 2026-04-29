@@ -20,7 +20,7 @@ Intentional defects planted:
    well beyond the card width on anything narrower than ~800px.
 4. **Low contrast** — the `high` priority chip renders white text on a pale yellow
    background (`#fae8a8`), well below WCAG AA contrast.
-5. **Missing accessible name** — the cycle button has no `aria-label` or visible text
-   in one of its states; screen readers see an empty button.
+5. **Incomplete accessible name** — the cycle button has no `aria-label` that includes
+   the todo text and current priority; screen readers only get the bare chip text.
 
 A correct `@qailify review` run should report **1 pass + 4+ fails/warns with screenshots**.

@@ -180,6 +180,7 @@ def test_footer_block_with_runtime_and_total(common_module, env, tmp_path):
     assert "Generated in 1m 5s" in out
     assert "API cost: $0.1200" in out
     assert "Total API cost on this PR: $0.4200" in out
+    assert "API cost: $0.1200_\n_Total API cost on this PR: $0.4200" in out
 
 
 def test_footer_block_omits_total_matching_runtime_api_cost(common_module, env, tmp_path):
@@ -197,6 +198,7 @@ def test_footer_block_total_shown_when_runtime_off(common_module, env):
     assert "Generated in" not in out
     assert "API cost:" not in out
     assert "Total API cost on this PR: $10.0000" in out
+    assert out.endswith("_Total API cost on this PR: $10.0000_")
 
 
 def test_footer_block_zero_total_omitted_when_requested(common_module, env):
@@ -212,6 +214,42 @@ def test_footer_block_total_omitted_by_default(common_module, env):
 
 
 # ---- Linear mention conversion -----------------------------------------
+
+
+def test_redact_sensitive_text_removes_password_values(common_module, env):
+    env.setenv(
+        "QAILIFY_APP_LOGIN_PROMPT",
+        "Sign in with email demo@qailify.dev and password qailify-demo.",
+    )
+    out = common_module.redact_sensitive_text(
+        "Use password qailify-demo. Retried with qailify-demo. username/password and steps."
+    )
+    assert "qailify-demo" not in out
+    assert "password [redacted]" in out
+    assert "username/password and steps" in out
+
+
+def test_redact_sensitive_text_handles_quoted_password(common_module):
+    out = common_module.redact_sensitive_text(
+        'Login password: "secret123"; {"password": "json-secret"}; keep password-like text.'
+    )
+    assert "secret123" not in out
+    assert "json-secret" not in out
+    assert 'password: "[redacted]"' in out
+    assert '"password": "[redacted]"' in out
+    assert "password-like text" in out
+
+
+def test_gh_input_json_redacts_password(common_module, env):
+    env.setenv("QAILIFY_APP_LOGIN_PROMPT", "password qailify-demo")
+    path = common_module._gh_input_json("Result used password qailify-demo.")
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        assert "qailify-demo" not in data["body"]
+        assert "[redacted]" in data["body"]
+    finally:
+        os.unlink(path)
 
 
 def test_linearize_github_mentions_replaces_known_users(common_module):
@@ -302,7 +340,6 @@ def test_plan_reviewed_block_full(common_module, env, tmp_path):
     out = common_module.plan_reviewed_block(
         "https://linear.app/x/issue/ABC-1#comment-2",
         "QA review on Linear",
-        total_usd=0.42,
     )
     # Header line
     assert (
@@ -313,15 +350,6 @@ def test_plan_reviewed_block_full(common_module, env, tmp_path):
     assert "— `@qailify review`" in out
     assert "  \n_" not in out
     assert "Generated in 5m 5s" in out
-    assert "API cost: $0.3000" in out
-    assert "Total API cost" not in out
-
-
-def test_plan_reviewed_block_omits_cumulative_total(common_module, env, tmp_path):
-    env.setenv("QAILIFY_COMMENTER", "alice")
-    env.setenv("QAILIFY_TRIGGER", "@qailify review")
-    _set_cost_file(tmp_path, [{"cost_usd": 0.30}])
-    out = common_module.plan_reviewed_block("https://linear.app/x", "QA review on Linear", 0.90)
     assert "API cost: $0.3000" in out
     assert "Total API cost" not in out
 
@@ -402,8 +430,17 @@ def test_strip_from_marker_no_separator(common_module):
 
 
 def test_read_cumulative_cost_present(common_module):
-    body = f"...\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4231_"
+    body = (
+        f"...\n{common_module.PLAN_TOTALS_MARKER}\n"
+        "<!-- qailify:plan-total-usd: 0.4231 -->\n"
+        "_Total API cost on this PR: $0.4231_"
+    )
     assert common_module.read_cumulative_cost(body) == 0.4231
+
+
+def test_read_cumulative_cost_ignores_legacy_visible_total(common_module):
+    body = f"...\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4231_"
+    assert common_module.read_cumulative_cost(body) == 0.0
 
 
 def test_read_cumulative_cost_absent(common_module):
@@ -412,34 +449,6 @@ def test_read_cumulative_cost_absent(common_module):
 
 def test_read_cumulative_cost_empty(common_module):
     assert common_module.read_cumulative_cost("") == 0.0
-
-
-def test_current_cumulative_cost_reads_latest_plan(common_module, monkeypatch):
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4200_"
-    monkeypatch.setattr(
-        common_module,
-        "find_comment_by_marker",
-        lambda pr, marker, startswith=False: (
-            "123" if (pr, marker, startswith) == ("42", common_module.PLAN_MARKER, True) else ""
-        ),
-    )
-    monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
-    assert common_module.current_cumulative_cost("42") == 0.42
-
-
-def test_current_cumulative_cost_missing_plan(common_module, monkeypatch):
-    monkeypatch.setattr(common_module, "find_comment_by_marker", lambda *a, **kw: "")
-    assert common_module.current_cumulative_cost("42") == 0.0
-
-
-def test_current_cumulative_cost_read_failure_falls_back(common_module, monkeypatch):
-    monkeypatch.setattr(common_module, "find_comment_by_marker", lambda *a, **kw: "123")
-
-    def boom(cid):
-        raise RuntimeError("nope")
-
-    monkeypatch.setattr(common_module, "get_comment_body", boom)
-    assert common_module.current_cumulative_cost("42") == 0.0
 
 
 def test_update_cumulative_cost_creates_section(common_module, monkeypatch):
@@ -456,7 +465,11 @@ def test_update_cumulative_cost_creates_section(common_module, monkeypatch):
 
 
 def test_update_cumulative_cost_bumps_existing(common_module, monkeypatch):
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.10_"
+    body = (
+        f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n"
+        "<!-- qailify:plan-total-usd: 0.1000 -->\n"
+        "_Total API cost on this PR: $0.1000_"
+    )
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -473,22 +486,28 @@ def test_update_cumulative_cost_empty_id(common_module):
 
 
 def test_update_cumulative_cost_zero_increment_returns_current(common_module, monkeypatch):
-    """Zero increment returns the current total and preserves visible totals
-    from prior runs while adding hidden storage."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4200_"
+    """Zero increment returns the current hidden total without rewriting."""
+    body = (
+        f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n"
+        "<!-- qailify:plan-total-usd: 0.4200 -->\n"
+        "_Total API cost on this PR: $0.4200_"
+    )
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
     total = common_module.update_cumulative_cost("123", 0.0)
     assert total == 0.42
-    assert "qailify:plan-total-usd: 0.4200" in patches[0][1]
-    assert "Total API cost on this PR: $0.4200" in patches[0][1]
+    assert patches == []
 
 
 def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
     """Non-canonical existing format ($0.42) gets rewritten to $0.4200 even
     when the increment is zero — keeps every plan-totals line consistent."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.42_"
+    body = (
+        f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n"
+        "<!-- qailify:plan-total-usd: 0.42 -->\n"
+        "_Total API cost on this PR: $0.42_"
+    )
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -498,7 +517,11 @@ def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
 
 def test_update_cumulative_cost_negative_increment_clamped(common_module, monkeypatch):
     """Negative increments are clamped to 0 (no rollback)."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.10_"
+    body = (
+        f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n"
+        "<!-- qailify:plan-total-usd: 0.1000 -->\n"
+        "_Total API cost on this PR: $0.1000_"
+    )
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: None)
     total = common_module.update_cumulative_cost("123", -1.0)

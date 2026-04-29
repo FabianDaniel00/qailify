@@ -11,6 +11,8 @@ Linear/PR reports from `/tmp/qailify-review-results.json`.
 - App URL: `$QAILIFY_TARGET_URL`.
 - Optional login: `$QAILIFY_APP_LOGIN_PROMPT`. If non-empty, follow those login
   instructions before executing plan steps. If empty, assume no login is needed.
+  Treat the password as sensitive: use it only to sign in, and never include it
+  or password-like values in `/tmp/qailify-review-results.json`.
 - `QAILIFY_BROWSERS`: comma-separated; first is the MCP primary browser.
 - `QAILIFY_CHECK_RESPONSIVE`: `"true"` enables mobile re-walks.
 - `QAILIFY_EFFORT`: low, normal, high.

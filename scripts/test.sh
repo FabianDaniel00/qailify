@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the test suite locally with coverage.
+# Run the test suite locally with coverage and the same 90% gate CI enforces.
 #
 #   scripts/test.sh                  # run all tests, print coverage summary
 #   scripts/test.sh -k pattern       # forward args to pytest (e.g. -k strip_section)
@@ -19,7 +19,7 @@ if ! command -v pytest >/dev/null 2>&1; then
   exit 1
 fi
 
-cov_args=(--cov=scripts --cov-report=term-missing)
+cov_args=(--cov=scripts --cov-report=term-missing --cov-fail-under="${COVERAGE_FAIL_UNDER:-90}")
 if [ "${COVERAGE:-}" = "html" ]; then
   cov_args+=(--cov-report=html)
 fi

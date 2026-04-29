@@ -57,7 +57,7 @@ jobs:
           # app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
 ```
 
-Add **three secrets** to the consuming repo:
+Add the required Anthropic secret, plus optional Linear/app-start secrets as needed:
 
 | Secret              | Required | What it does                                                          |
 | ------------------- | :------: | --------------------------------------------------------------------- |
@@ -122,7 +122,7 @@ Three single commands cover everything locally:
 scripts/setup-dev.sh   # one-time: create .venv with ruff/yamllint/pytest + actionlint binary
 scripts/format.sh      # auto-fix everything fixable (ruff format + ruff --fix + markdownlint --fix)
 scripts/lint.sh        # mirror CI lint: ruff check + ruff format --check + yamllint + actionlint + markdownlint
-scripts/test.sh        # mirror CI tests: pytest with coverage report
+scripts/test.sh        # mirror CI tests: pytest with coverage report + 90% gate
 ```
 
 `lint.sh` / `format.sh` run Ruff over both `scripts/` and `tests/` so local

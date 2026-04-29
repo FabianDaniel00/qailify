@@ -45,7 +45,7 @@ jobs:
 | `elixir-version`   |          | `1.17`                  | Elixir version installed by `setup-beam` when `stack: phoenix`. Ignored otherwise. |
 | `browsers`         |          | `chromium`              | Comma-separated list of Playwright browsers to exercise. Valid values: `chromium`, `firefox`, `webkit`. The first entry is the MCP primary (full plan runs there); extras get a cross-browser visual check. |
 | `check-responsive` |          | `false`                 | When `true`, the review also walks key plan steps at 375×667 mobile viewport and flags layout regressions.                                                                                    |
-| `effort`           |          | `normal`              | Thoroughness dial: `low` · `normal` · `high`. Drives plan breadth, review depth, turn budget, run-time, and API cost together. `high` re-walks every step in every extra browser and at mobile viewport (when `check-responsive` is on); `low` does minimum spot checks and skips cross-browser / mobile beyond the single highest-risk step. |
+| `effort`           |          | `normal`                | Thoroughness dial: `low` · `normal` · `high`. Drives plan breadth, review depth, turn budget, run-time, and API cost together. `high` re-walks every step in every extra browser and at mobile viewport (when `check-responsive` is on); `low` does minimum spot checks and skips cross-browser / mobile beyond the single highest-risk step. |
 | `model`            |          | `claude-sonnet-4-6`     | Claude model ID. QAIlify was tuned on Sonnet 4.6 with extended thinking.                                                                                                                     |
 | `app-id`           |          | `""`                    | Optional numeric GitHub App ID. When set with `app-private-key`, comments post under that App's identity; otherwise they post as `github-actions[bot]`. See §4. |
 | `app-private-key`  |          | `""`                    | Optional `.pem` contents of the GitHub App private key.                                                                                                                                      |
@@ -106,8 +106,9 @@ In **Settings → Secrets and variables → Actions**:
 | `START_APP_CMD`     |          | Shell command that boots your app, e.g. `npm ci && npm run build && npm start -- -p 3000`. Can also be passed inline on the action if not sensitive. |
 
 Without `LINEAR_API_KEY`, the full QA report lands inline on the PR instead of
-the linked Linear ticket. Without `START_APP_CMD`, `@qailify review` will fail —
-plan/edit_plan still work.
+the linked Linear ticket. Without either `START_APP_CMD` or a reachable
+preview URL in `app-url`, `@qailify review` will fail — plan/edit_plan still
+work.
 
 ## 3. Linear integration (optional)
 
@@ -176,7 +177,8 @@ On a PR in the consuming repo, comment `@qailify plan`. Within ~30s:
 If it fails, open the job logs. Common issues:
 
 - **Missing `ANTHROPIC_API_KEY`** — action fails before Claude starts.
-- **`@qailify` not detected** — the comment must start with `@qailify`. Leading
-  whitespace is OK; a reply-quote line before it is not.
+- **`@qailify` not detected** — with the workflow guard above, the comment must
+  start with `@qailify`; a reply-quote line or leading whitespace prevents the
+  job from starting.
 - **Review times out starting the app** — check `START_APP_CMD` and the `app log`
   tail printed at the end of the run. Default wait timeout is 5 minutes.
