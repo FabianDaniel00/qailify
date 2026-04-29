@@ -2,6 +2,9 @@
 
 A feature add that **deliberately ships with bugs** so you can watch `@qailify review`
 flag them.
+The sample app now starts behind a fake login (`demo@qailify.dev` /
+`qailify-demo`) so QAIlify can exercise the `app-login-prompt` flow before
+testing priorities.
 
 Feature: each todo gets a **priority** (low / normal / high). Click the priority chip
 to cycle through levels.

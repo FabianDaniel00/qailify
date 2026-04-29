@@ -3,9 +3,12 @@
 Automated QA review for GitHub pull requests — powered by [Claude Code](https://code.claude.com/) +
 [Playwright MCP](https://github.com/microsoft/playwright-mcp) + Linear.
 
-Tag `@qailify` on a PR and the bot reads the diff, the linked Linear ticket, and
-the discussion; drafts a step-by-step QA plan; drives a real browser through
-that plan; and posts the results — screenshots included — back to Linear and the PR.
+Tag `@qailify` (or the installed App's `@qailify[bot]` handle) on a PR and the
+bot reads the diff, the linked Linear ticket, and the discussion; drafts a
+step-by-step QA plan; drives a real browser through that plan; and posts the
+results — screenshots included — back to Linear and the PR. GitHub controls
+whether installed App bots appear in `@` autocomplete; if QAIlify is not listed,
+typing `@qailify` manually still works.
 
 ## The flow
 
@@ -47,7 +50,9 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           linear-api-key:    ${{ secrets.LINEAR_API_KEY }}
           start-app-cmd:     ${{ secrets.START_APP_CMD }}
-          # Optional — brand comments as your own GitHub App instead of github-actions[bot]:
+          app-login-prompt:  "Sign in with the QA test user before reviewing."
+          # Optional — brand comments as your own GitHub App instead of github-actions[bot].
+          # Composite actions still need app credentials to mint an installation token:
           # app-id:          ${{ secrets.QAILIFY_APP_ID }}
           # app-private-key: ${{ secrets.QAILIFY_APP_PRIVATE_KEY }}
 ```
@@ -68,28 +73,67 @@ See the full input list in [`action.yml`](action.yml).
 .
 ├── action.yml                          # composite action entry point
 ├── scripts/
-│   ├── common.py                       # shared helpers (cost, elapsed, gh)
+│   ├── common.py                       # shared helpers (markers, cost, gh)
 │   ├── parse_command.py                # parses "@qailify <cmd> <args>"
+│   ├── collect_context.py              # compacts PR + Linear context before Claude
+│   ├── preflight.py                    # short-circuit review/edit_plan if no plan
 │   ├── post_status.py                  # "working on it" comment
 │   ├── post_invalid.py                 # "unknown command" reply with help text
 │   ├── upload_screenshots.py           # Linear CDN upload + git-branch fallback
 │   ├── finalize.py                     # unified finalize for all 3 commands
+│   ├── setup-dev.sh                    # install dev toolchain (venv + actionlint)
+│   ├── lint.sh / format.sh / test.sh   # one-shot lint / format / test runners
 │   └── setup-demo-branches.sh          # materializes the two demo PR branches
+├── tests/                              # pytest suite (mocks gh / curl subprocesses)
 ├── prompts/                            # what the model is told to do
 │   ├── plan.md
 │   ├── edit-plan.md
 │   └── review.md
 ├── mcp-config.json                     # Playwright MCP server
+├── pyproject.toml                      # ruff + pytest + coverage config
+├── requirements-dev.txt                # ruff / yamllint / pytest pins
+├── .yamllint.yml                       # yamllint config
+├── .markdownlint.jsonc                 # markdownlint config
 ├── sample-app/                         # tiny Next.js app the bot QAs in CI
 ├── demo/
 │   ├── clean-feature/                  # diff for the "✅ all green" demo PR
 │   └── buggy-feature/                  # diff for the "❌ find the bugs" demo PR
-├── .github/workflows/qailify.yml       # this repo dogfoods its own action
+├── .github/workflows/
+│   ├── qailify.yml                     # this repo dogfoods its own action
+│   └── ci.yml                          # lint + tests on every PR
 └── docs/
     ├── SETUP.md                        # secrets, Linear config, GitHub app install
     ├── USAGE.md                        # command reference
     └── DEMO.md                         # how to run the two demo PRs end-to-end
 ```
+
+## Linting, formatting, and tests
+
+CI runs four linters and the pytest suite on every PR via
+[.github/workflows/ci.yml](.github/workflows/ci.yml):
+**ruff** for Python (lint + format check), **yamllint** for YAML, **actionlint**
+for the composite action and workflows, **markdownlint-cli2** for prose, and
+**pytest + coverage** for the script logic (90% minimum coverage gate). The
+test job runs across Python 3.10–3.13.
+
+Three single commands cover everything locally:
+
+```bash
+scripts/setup-dev.sh   # one-time: create .venv with ruff/yamllint/pytest + actionlint binary
+scripts/format.sh      # auto-fix everything fixable (ruff format + ruff --fix + markdownlint --fix)
+scripts/lint.sh        # mirror CI lint: ruff check + ruff format --check + yamllint + actionlint + markdownlint
+scripts/test.sh        # mirror CI tests: pytest with coverage report
+```
+
+`lint.sh` / `format.sh` run Ruff over both `scripts/` and `tests/` so local
+checks match CI. They accept an optional tool name (`ruff`, `yamllint`,
+`actionlint`, `markdown`); `test.sh` forwards extra args to pytest
+(`scripts/test.sh -k strip_section`, etc.). Configs live in
+[pyproject.toml](pyproject.toml) (ruff + pytest + coverage),
+[.yamllint.yml](.yamllint.yml), and [.markdownlint.jsonc](.markdownlint.jsonc).
+
+Toolchain prerequisites: `python3-venv`, `curl`, and `npx` (for
+markdownlint-cli2). Everything else gets installed by `scripts/setup-dev.sh`.
 
 ## Model
 

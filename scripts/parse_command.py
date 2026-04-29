@@ -14,22 +14,25 @@ import sys
 
 from common import write_github_output
 
-
 VALID_EFFORTS = {"low", "normal", "high"}
 KNOWN_COMMANDS = {"plan", "edit_plan", "review"}
+TRIGGER_RE = re.compile(r"@qailify(?:\[bot\])?(?=\s|$)", re.IGNORECASE)
+COMMAND_RE = re.compile(
+    r"\s*@qailify(?:\[bot\])?(?=\s|$)\s*(\S*)\s*(.*)",
+    re.DOTALL | re.IGNORECASE,
+)
 
 
 def _trigger_line(body: str) -> str:
     for line in body.splitlines():
         stripped = line.strip()
-        if re.match(r"@qailify\b", stripped, re.IGNORECASE):
+        if TRIGGER_RE.match(stripped):
             return stripped
     return ""
 
 
 def _parse(body: str) -> tuple[str, str]:
-    m = re.match(r"\s*@qailify\b\s*(\S*)\s*(.*)",
-                 body, re.DOTALL | re.IGNORECASE)
+    m = COMMAND_RE.match(body)
     if not m:
         return "none", ""
     raw_cmd = m.group(1).lower()
@@ -51,9 +54,11 @@ def main() -> None:
 
     effort = (os.environ.get("EFFORT") or "normal").strip().lower()
     if effort not in VALID_EFFORTS:
-        print(f"Invalid effort {effort!r} — expected one of "
-              f"{sorted(VALID_EFFORTS)}. Falling back to 'normal'.",
-              file=sys.stderr)
+        print(
+            f"Invalid effort {effort!r} — expected one of "
+            f"{sorted(VALID_EFFORTS)}. Falling back to 'normal'.",
+            file=sys.stderr,
+        )
         effort = "normal"
 
     write_github_output(

@@ -10,8 +10,7 @@ Re-running with a valid command will sweep this notice (see post_status.py).
 import os
 import sys
 
-from common import footer_block, post_comment, sweep_marker_comments
-
+from common import footer_block, post_comment, sweep_stale_response_comments
 
 INVALID_MARKER = "<!-- qailify:invalid:v1 -->"
 
@@ -28,7 +27,7 @@ def main() -> None:
     pr_number = os.environ["PR_NUMBER"]
     commenter = os.environ.get("COMMENTER", "")
 
-    sweep_marker_comments(pr_number, INVALID_MARKER)
+    sweep_stale_response_comments(pr_number)
 
     body = (
         f"{INVALID_MARKER}\n"

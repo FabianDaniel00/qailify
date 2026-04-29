@@ -1,0 +1,21 @@
+{
+  // markdownlint config. Prompts and docs use long inline shell snippets,
+  // `📸 step-N.png` markers, and intentional trailing spaces inside code
+  // spans (e.g. `edit_plan ` to show the trailing-space syntax). Tuned to
+  // catch structural issues without policing prose style.
+  "default": true,
+  "MD003": { "style": "atx" },
+  "MD004": { "style": "dash" },
+  "MD007": { "indent": 2 },
+  "MD013": false,        // line length — prompts include long shell heredocs
+  "MD024": { "siblings_only": true },
+  "MD025": { "front_matter_title": "" },
+  "MD031": false,        // blanks-around-fences — prompts pack code tight
+  "MD032": false,        // blanks-around-lists — same
+  "MD033": false,        // inline HTML — required for `<!-- qailify:*:v1 -->` markers
+  "MD036": false,        // bold-as-heading — used as inline emphasis in plans
+  "MD038": false,        // trailing space in code span — intentional in syntax demos
+  "MD040": false,        // fence language — many examples render fine without
+  "MD041": false,        // first-line heading — `<!-- qailify:* -->` markers come first
+  "MD046": { "style": "fenced" }
+}

@@ -4,9 +4,13 @@ Two demo PRs let you watch QAIlify do its thing against a real app, end-to-end.
 
 ## Prereqs
 
-- [`docs/SETUP.md`](SETUP.md) completed (secrets + Claude GitHub app installed).
+- [`docs/SETUP.md`](SETUP.md) completed — at minimum the workflow file plus the
+  `ANTHROPIC_API_KEY` secret. Linear and the branded-comments App are optional.
 - A Linear workspace with the GitHub integration active, and an issue to link (or
   skip Linear entirely — the bot will fall back to inlining the report on the PR).
+- The demo app uses a fake login. Set:
+  `app-login-prompt: "Sign in with email demo@qailify.dev and password qailify-demo."`
+  in the QAIlify workflow.
 
 ## Create the demo branches
 
@@ -169,6 +173,7 @@ On the `demo/clean-feature` PR:
 
 Expected: a plan comment with ~5–8 steps covering:
 
+- Login with the demo QA credentials before testing todos.
 - Button hidden when no todos are completed.
 - Button appears after marking a todo done.
 - Clicking it removes only completed items.
@@ -193,6 +198,7 @@ On the `demo/buggy-feature` PR:
 ```
 
 The plan should cover the priority cycling flow, visual layout, and accessibility.
+It should also note that review starts by logging in with the demo QA credentials.
 Optionally refine:
 
 ```
