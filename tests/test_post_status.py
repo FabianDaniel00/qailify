@@ -18,7 +18,6 @@ def ps(env, tmp_path, monkeypatch):
         import post_status  # noqa: F401
 
         module = sys.modules["post_status"]
-    monkeypatch.setattr(module, "current_cumulative_cost", lambda pr: 0.0)
     return module
 
 
@@ -36,7 +35,7 @@ def test_post_status_plan_creates_new_comment(ps, env, monkeypatch):
     assert posts[0][0] == "42"
     assert "<!-- qailify:status:v1 -->" in posts[0][1]
     assert "QAIlify is working on your plan" in posts[0][1]
-    assert "Total API cost on this PR: $0.0000" in posts[0][1]
+    assert "Total API cost" not in posts[0][1]
     assert "<img" not in posts[0][1]
     assert "raw.githubusercontent.com" not in posts[0][1]
 
@@ -47,14 +46,13 @@ def test_post_status_review_reuses_existing(ps, env, monkeypatch):
     env.setenv("PR_NUMBER", "42")
     monkeypatch.setattr(ps, "sweep_stale_response_comments", lambda pr: None)
     monkeypatch.setattr(ps, "find_comment_by_marker", lambda pr, m: "777")
-    monkeypatch.setattr(ps, "current_cumulative_cost", lambda pr: 1.23)
     patches = []
     monkeypatch.setattr(ps, "patch_comment", lambda cid, b: patches.append((cid, b)))
     monkeypatch.setattr(ps, "post_comment", lambda *a, **kw: pytest.fail("should patch"))
     ps.main()
     assert patches[0][0] == "777"
     assert "<!-- qailify:review:v1 -->" in patches[0][1]
-    assert "Total API cost on this PR: $1.2300" in patches[0][1]
+    assert "Total API cost" not in patches[0][1]
 
 
 def test_post_status_review_creates_when_none_exists(ps, env, monkeypatch):

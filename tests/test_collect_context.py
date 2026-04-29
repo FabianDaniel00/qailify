@@ -180,6 +180,42 @@ def test_linear_issue_success_and_empty(cc, monkeypatch):
     assert cc._linear_issue("ABC-404", "key") is None
 
 
+def test_linear_issues_for_attachment_urls(cc, monkeypatch):
+    calls = []
+
+    def fake_graphql(query, key):
+        calls.append(query["variables"]["url"])
+        return {
+            "attachmentsForURL": {
+                "nodes": [
+                    {
+                        "issue": {
+                            "id": "lin-1",
+                            "identifier": "ABC-123",
+                            "title": "Ticket",
+                            "comments": {
+                                "nodes": [
+                                    {
+                                        "id": "c1",
+                                        "body": "Comment",
+                                        "createdAt": "now",
+                                        "user": {"name": "Alice"},
+                                    }
+                                ]
+                            },
+                        }
+                    }
+                ]
+            }
+        }
+
+    monkeypatch.setattr(cc, "_linear_graphql", fake_graphql)
+    issues = cc._linear_issues_for_attachment_urls(["https://github.com/o/r/pull/42"], "key")
+    assert calls == ["https://github.com/o/r/pull/42"]
+    assert issues[0]["id"] == "lin-1"
+    assert issues[0]["comments"][0]["body"] == "Comment"
+
+
 def test_linear_users_rich_and_fallback(cc, monkeypatch):
     monkeypatch.setattr(cc, "_linear_graphql", lambda q, k: {"users": {"nodes": [{"id": "u1"}]}})
     assert cc._linear_users("key") == [{"id": "u1"}]
@@ -244,6 +280,40 @@ def test_collect_linear_fetches_ticket_and_mention_map(cc, env, monkeypatch, tmp
     out = cc._collect_linear(pr, "key")
     assert out["tickets"][0]["id"] == "lin-1"
     assert out["mention_map"] == {"alice": "https://linear.app/acme/profiles/alice"}
+    assert (tmp_path / "linear-uuid.txt").read_text() == "lin-1"
+
+
+def test_collect_linear_fetches_ticket_from_pr_attachment(cc, monkeypatch, tmp_path):
+    pr = {
+        "title": "No issue key here",
+        "body": "",
+        "url": "https://github.com/o/r/pull/42",
+        "issue_comments": [],
+        "review_comments": [],
+        "reviews": [],
+    }
+
+    def fake_attachment_lookup(urls, key):
+        assert urls == ["https://github.com/o/r/pull/42", "https://github.com/o/r/pull/42/"]
+        return [
+            {
+                "id": "lin-1",
+                "identifier": "ABC-123",
+                "title": "Ticket",
+                "url": "https://linear.app/acme/issue/ABC-123/title",
+                "comments": [],
+            }
+        ]
+
+    monkeypatch.setattr(
+        cc,
+        "_linear_issues_for_attachment_urls",
+        fake_attachment_lookup,
+    )
+    monkeypatch.setattr(cc, "_linear_users", lambda key: [])
+    out = cc._collect_linear(pr, "key")
+    assert out["tickets"][0]["id"] == "lin-1"
+    assert out["tickets"][0]["identifier"] == "ABC-123"
     assert (tmp_path / "linear-uuid.txt").read_text() == "lin-1"
 
 

@@ -252,7 +252,11 @@ def _linear_issue(identifier: str, linear_api_key: str) -> dict | None:
     nodes = (_linear_graphql(query, linear_api_key).get("issues") or {}).get("nodes") or []
     if not nodes:
         return None
-    issue = nodes[0]
+    return _normalize_linear_issue(nodes[0])
+
+
+def _normalize_linear_issue(issue: dict) -> dict:
+    issue = dict(issue)
     comments = (issue.get("comments") or {}).get("nodes") or []
     issue["comments"] = [
         {
@@ -264,6 +268,54 @@ def _linear_issue(identifier: str, linear_api_key: str) -> dict | None:
         for c in comments
     ]
     return issue
+
+
+def _linear_issues_for_attachment_urls(urls: list[str], linear_api_key: str) -> list[dict]:
+    query = {
+        "query": """
+        query IssuesByAttachmentURL($url: String!) {
+          attachmentsForURL(url: $url) {
+            nodes {
+              id
+              issue {
+                id
+                identifier
+                title
+                description
+                url
+                comments(first: 50) {
+                  nodes {
+                    id
+                    body
+                    createdAt
+                    user { id name }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """,
+        "variables": {"url": ""},
+    }
+    issues = []
+    seen = set()
+    for url in urls:
+        query["variables"]["url"] = url
+        nodes = (_linear_graphql(query, linear_api_key).get("attachmentsForURL") or {}).get(
+            "nodes"
+        ) or []
+        for node in nodes:
+            issue = node.get("issue") if isinstance(node, dict) else None
+            if not isinstance(issue, dict):
+                continue
+            key = issue.get("id") or issue.get("identifier")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            issues.append(_normalize_linear_issue(issue))
+    return issues
 
 
 def _linear_users(linear_api_key: str) -> list[dict]:
@@ -333,6 +385,33 @@ def _resolve_linear_mentions(logins: list[str], users: list[dict]) -> dict[str, 
     return mention_map
 
 
+def _pr_attachment_urls(pr: dict) -> list[str]:
+    url = (pr.get("url") or "").strip()
+    if not url:
+        return []
+    canonical = url.rstrip("/")
+    urls = [canonical, f"{canonical}/"]
+    return list(dict.fromkeys(u for u in urls if u))
+
+
+def _ticket_identifier(ticket: dict) -> str:
+    return str(ticket.get("identifier") or "").upper()
+
+
+def _add_ticket(tickets: list[dict], ticket: dict) -> None:
+    ticket_id = ticket.get("id")
+    identifier = _ticket_identifier(ticket)
+    for i, existing in enumerate(tickets):
+        if ticket_id and existing.get("id") == ticket_id:
+            tickets[i] = ticket
+            return
+        if identifier and _ticket_identifier(existing) == identifier:
+            if ticket_id and not existing.get("id"):
+                tickets[i] = ticket
+            return
+    tickets.append(ticket)
+
+
 def _collect_linear(pr: dict, linear_api_key: str) -> dict:
     searchable_parts = [
         pr.get("title", ""),
@@ -353,12 +432,17 @@ def _collect_linear(pr: dict, linear_api_key: str) -> dict:
     users = []
     mention_map = {}
     if linear_api_key:
+        unresolved_refs = []
         for ref in refs:
             issue = _linear_issue(ref["identifier"], linear_api_key)
             if issue:
-                tickets.append(issue)
+                _add_ticket(tickets, issue)
             elif ref.get("url"):
-                tickets.append(ref)
+                unresolved_refs.append(ref)
+        for issue in _linear_issues_for_attachment_urls(_pr_attachment_urls(pr), linear_api_key):
+            _add_ticket(tickets, issue)
+        for ref in unresolved_refs:
+            _add_ticket(tickets, ref)
         if tickets:
             users = _linear_users(linear_api_key)
             mention_map = _resolve_linear_mentions(_known_github_logins(pr), users)
@@ -366,7 +450,7 @@ def _collect_linear(pr: dict, linear_api_key: str) -> dict:
         tickets = [ref for ref in refs if ref.get("url")]
 
     with open(LINEAR_UUID_PATH, "w") as f:
-        f.write((tickets[0].get("id") if tickets else "") or "")
+        f.write(next((ticket.get("id", "") for ticket in tickets if ticket.get("id")), ""))
 
     return {
         "linked_refs": refs,
