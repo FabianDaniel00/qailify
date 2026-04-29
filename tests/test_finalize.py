@@ -205,6 +205,23 @@ def test_patch_edit_plan_from_file_missing_and_invalid(fz, monkeypatch, tmp_path
         fz._patch_edit_plan_from_file("777")
 
 
+# ---- output-contract handling ------------------------------------------
+
+
+def test_status_comment_has_plan_handles_legacy_direct_patch(fz, monkeypatch):
+    monkeypatch.setattr(fz, "get_comment_body", lambda cid: f"{fz.PLAN_MARKER}\n## Plan")
+    assert fz._status_comment_has_plan("123") is True
+
+
+def test_status_comment_has_plan_falls_back_false(fz, monkeypatch, capsys):
+    def boom(cid):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(fz, "get_comment_body", boom)
+    assert fz._status_comment_has_plan("123") is False
+    assert "could not inspect status comment" in capsys.readouterr().err
+
+
 # ---- _stamp_simple_footer ----------------------------------------------
 
 
@@ -751,6 +768,7 @@ def test_finalize_simple_plan_success(fz, env, monkeypatch):
     env.setenv("PR_NUMBER", "42")
     calls = []
     monkeypatch.setattr(fz, "_stamp_plan_initial_footer", lambda sid: calls.append(("stamp", sid)))
+    monkeypatch.setattr(fz, "_patch_plan_from_file", lambda sid: True)
     monkeypatch.setattr(
         fz, "update_cumulative_cost", lambda pid, inc: calls.append(("cum", pid, inc)) or 0.05
     )
@@ -760,12 +778,50 @@ def test_finalize_simple_plan_success(fz, env, monkeypatch):
     assert ("cum", "888", 0.05) in calls
 
 
+def test_finalize_simple_plan_success_accepts_legacy_direct_patch(fz, env, monkeypatch):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "plan")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "888")
+    env.setenv("PR_NUMBER", "42")
+    calls = []
+    monkeypatch.setattr(fz, "_patch_plan_from_file", lambda sid: False)
+    monkeypatch.setattr(fz, "_status_comment_has_plan", lambda sid: True)
+    monkeypatch.setattr(fz, "_stamp_plan_initial_footer", lambda sid: calls.append(("stamp", sid)))
+    monkeypatch.setattr(
+        fz, "update_cumulative_cost", lambda pid, inc: calls.append(("cum", pid, inc)) or 0.05
+    )
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.05)
+    fz.finalize_simple()
+    assert ("stamp", "888") in calls
+    assert ("cum", "888", 0.05) in calls
+
+
+def test_finalize_simple_plan_missing_output_posts_error(fz, env, monkeypatch):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "plan")
+    env.setenv("COMMENTER", "alice")
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "888")
+    monkeypatch.setattr(fz, "_patch_plan_from_file", lambda sid: False)
+    monkeypatch.setattr(fz, "_status_comment_has_plan", lambda sid: False)
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.05)
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    monkeypatch.setattr(fz, "post_comment", lambda pr, b: pytest.fail("should patch status"))
+    with pytest.raises(SystemExit) as exc:
+        fz.finalize_simple()
+    assert exc.value.code == 1
+    assert patches[0][0] == "888"
+    assert "did not write /tmp/qailify-plan.md" in patches[0][1]
+
+
 def test_finalize_simple_edit_plan_success(fz, env, monkeypatch):
     env.setenv("OUTCOME", "success")
     env.setenv("COMMAND", "edit_plan")
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
     env.setenv("PR_NUMBER", "42")
     calls = []
+    monkeypatch.setattr(fz, "_patch_edit_plan_from_file", lambda sid: True)
     monkeypatch.setattr(
         fz, "_stamp_simple_footer", lambda sid, lbl: calls.append(("status", sid, lbl))
     )
@@ -779,6 +835,27 @@ def test_finalize_simple_edit_plan_success(fz, env, monkeypatch):
     assert ("status", "777", "status-pointer") in calls
     assert ("edit",) in calls
     assert ("cum", "555", 0.04) in calls
+
+
+def test_finalize_simple_edit_plan_missing_output_posts_error(fz, env, monkeypatch):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "edit_plan")
+    env.setenv("COMMENTER", "alice")
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
+    monkeypatch.setattr(fz, "_patch_edit_plan_from_file", lambda sid: False)
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.04)
+    monkeypatch.setattr(
+        fz, "_stamp_simple_footer", lambda *a, **kw: pytest.fail("should not stamp")
+    )
+    monkeypatch.setattr(fz, "_append_plan_edit_entry", lambda: pytest.fail("should not append"))
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    with pytest.raises(SystemExit) as exc:
+        fz.finalize_simple()
+    assert exc.value.code == 1
+    assert patches[0][0] == "777"
+    assert "did not write /tmp/qailify-plan-updated.md" in patches[0][1]
 
 
 def test_finalize_simple_unknown_command(fz, env, monkeypatch, capsys):

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-QAIlify is a **reusable GitHub composite action** (no build artifact, no published npm package). Consumers reference it as `FabianDaniel00/qailify@v1` and trigger it by commenting `@qailify <cmd>` on a PR. There is no traditional test suite — validation happens by dogfooding through the workflow at [.github/workflows/qailify.yml](.github/workflows/qailify.yml) on this repo's own PRs (and the two demo branches).
+QAIlify is a **reusable GitHub composite action** (no build artifact, no published npm package). Consumers reference it as `FabianDaniel00/qailify@v1` and trigger it by commenting `@qailify <cmd>` on a PR. The Python action scripts are covered by pytest with a 90% coverage gate in [.github/workflows/ci.yml](.github/workflows/ci.yml), and end-to-end behavior is validated by dogfooding through [.github/workflows/qailify.yml](.github/workflows/qailify.yml) on this repo's own PRs and demo branches.
 
 `action.yml` at the repo root **is** the entry point — GitHub resolves `<owner>/<repo>@<tag>` directly to it. There is no compile step.
 

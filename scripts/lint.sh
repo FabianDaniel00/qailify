@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every linter that CI gates on, in one go. Mirrors .github/workflows/lint.yml.
+# Run every linter that CI gates on, in one go. Mirrors .github/workflows/ci.yml.
 #
 #   scripts/lint.sh        # run all
 #   scripts/lint.sh ruff   # run a single linter (ruff | yamllint | actionlint | markdown)

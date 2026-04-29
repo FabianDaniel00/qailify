@@ -128,6 +128,25 @@ def _patch_edit_plan_from_file(status_id: str) -> bool:
     return True
 
 
+def _status_comment_has_plan(status_id: str) -> bool:
+    """Legacy guard: older prompts may already have patched the status comment."""
+    if not status_id:
+        return False
+    try:
+        return get_comment_body(status_id).startswith(PLAN_MARKER)
+    except Exception as e:
+        print(f"could not inspect status comment {status_id}: {e}", file=sys.stderr)
+        return False
+
+
+def _post_contract_error_and_exit(command: str, message: str) -> None:
+    """Convert a prompt-output contract failure into the normal error comment."""
+    previous = os.environ.get("CLAUDE_OUTPUT", "").strip()
+    os.environ["CLAUDE_OUTPUT"] = f"{previous}\n{message}".strip() if previous else message
+    print(message, file=sys.stderr)
+    _post_error_and_exit(command)
+
+
 def error_body(command: str, commenter: str, claude_output: str) -> str:
     reason = _error_reason(command, claude_output)
     parts = [
@@ -348,14 +367,32 @@ def finalize_simple() -> None:
 
     if command == "plan" and status_id:
         # Claude writes the plan body to /tmp; finalize owns GitHub patching.
-        # If an older prompt already patched the comment, this no-ops cleanly.
-        _patch_plan_from_file(status_id)
+        # If an older prompt already patched the comment, preserve that fallback.
+        patched = False
+        try:
+            patched = _patch_plan_from_file(status_id)
+        except RuntimeError as e:
+            _post_contract_error_and_exit(command, str(e))
+        if not patched and not _status_comment_has_plan(status_id):
+            _post_contract_error_and_exit(
+                command,
+                f"Claude reported success but did not write {PLAN_OUTPUT_PATH}.",
+            )
         _stamp_plan_initial_footer(status_id)
         update_cumulative_cost(status_id, this_run)
     elif command == "edit_plan":
         # Order: patch plan from the model output -> stamp the status pointer
         # -> rebuild plan-footer + plan-edits -> bump plan-totals.
-        _patch_edit_plan_from_file(status_id)
+        patched = False
+        try:
+            patched = _patch_edit_plan_from_file(status_id)
+        except RuntimeError as e:
+            _post_contract_error_and_exit(command, str(e))
+        if not patched:
+            _post_contract_error_and_exit(
+                command,
+                f"Claude reported success but did not write {PLAN_UPDATED_OUTPUT_PATH}.",
+            )
         _stamp_simple_footer(status_id, "status-pointer")
         _append_plan_edit_entry()
         plan_id = _find_plan_comment()
