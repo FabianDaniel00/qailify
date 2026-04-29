@@ -648,7 +648,11 @@ def test_render_review_files_from_json_prefers_ticket_with_uuid(fz, env, monkeyp
             "linear": {
                 "tickets": [
                     {"identifier": "ABC-123", "url": "https://linear.app/acme/issue/ABC-123"},
-                    {"id": "lin-1", "identifier": "ABC-456", "url": "https://linear.app/acme/issue/ABC-456"},
+                    {
+                        "id": "lin-1",
+                        "identifier": "ABC-456",
+                        "url": "https://linear.app/acme/issue/ABC-456",
+                    },
                 ]
             },
         },
