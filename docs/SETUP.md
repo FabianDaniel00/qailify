@@ -123,7 +123,8 @@ will work (manual paste, Linear auto-comment, description line).
 ## 4. Branded comments (optional)
 
 By default, QAIlify comments post as `github-actions[bot]`. To post as your own
-GitHub App (custom name + avatar):
+GitHub App (custom name + avatar), create an App named **QAIlify** so GitHub
+derives the App slug / bot login as `qailify` / `qailify[bot]`:
 
 1. **GitHub → Settings → Developer settings → GitHub Apps → New GitHub App**
 2. **Permissions** (repository):
@@ -148,8 +149,15 @@ GitHub App (custom name + avatar):
    ```
 
 QAIlify can be triggered with either `@qailify` or `@qailify[bot]` when your App
-uses that slug. Installing the App alone is not enough for a composite action to
-post as that App: the workflow still needs `app-id` and `app-private-key` so
+uses that slug. Installing the App on the repository or organization gives the
+App access, and the App name/slug is the best-effort path for GitHub's `@`
+mention UI. GitHub controls whether installed App bot accounts appear in the
+autocomplete menu, so repository code cannot force QAIlify to be listed when a
+user types `@`. If GitHub does not list it, users can still type `@qailify`
+manually.
+
+Installing the App alone is not enough for a composite action to post as that
+App: the workflow still needs `app-id` and `app-private-key` so
 `actions/create-github-app-token` can mint an installation token inside the
 runner. If those credentials are missing, invalid, or the App is not installed
 on the repository, QAIlify falls back to `github-actions[bot]`.

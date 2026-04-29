@@ -798,7 +798,8 @@ def test_finalize_review_success_no_linear_inlines_pr(fz, env, monkeypatch, tmp_
     fz.finalize_review()
 
     # PR comment was patched (status_id=777, content from pr_report).
-    assert any(p[0] == "777" for p in patches)
+    pr_patch = next(p for p in patches if p[0] == "777")
+    assert "Total API cost on this PR: $0.5000" in pr_patch[1]
     # Plan was stamped with PR fallback URL (no Linear).
     assert stamps[0][1] is None
     assert "issuecomment-777" in stamps[0][2]
@@ -910,7 +911,7 @@ def test_finalize_review_no_pr_report_stamps_footer(fz, env, monkeypatch, tmp_pa
     monkeypatch.setattr(fz.os.path, "exists", lambda p: not p.startswith("/tmp/qailify-"))
 
     monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
-    monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.30)
+    monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.0)
     monkeypatch.setattr(fz, "cost_usd", lambda: 0.20)
     monkeypatch.setattr(fz, "get_comment_body", lambda cid: "old body")
     patches = []
@@ -923,6 +924,7 @@ def test_finalize_review_no_pr_report_stamps_footer(fz, env, monkeypatch, tmp_pa
     assert patches[0][0] == "777"
     assert "old body" in patches[0][1]
     assert "Triggered by @alice" in patches[0][1]
+    assert "Total API cost on this PR: $0.0000" in patches[0][1]
 
 
 def test_finalize_review_no_status_posts_fresh(fz, env, monkeypatch, tmp_path):

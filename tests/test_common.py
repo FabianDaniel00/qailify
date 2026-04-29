@@ -113,6 +113,11 @@ def test_cost_str_zero(common_module):
     assert common_module.cost_str() == ""
 
 
+def test_total_cost_format_includes_zero(common_module):
+    assert common_module.total_cost_str(0.0) == "$0.0000"
+    assert common_module.total_cost_part(1.23456) == "Total API cost on this PR: $1.2346"
+
+
 # ---- trigger_str --------------------------------------------------------
 
 
@@ -175,11 +180,23 @@ def test_footer_block_with_runtime_and_total(common_module, env, tmp_path):
     assert "Total API cost on this PR: $0.4200" in out
 
 
-def test_footer_block_total_omitted_when_runtime_off(common_module, env):
-    """Skip total when caller chose `include_runtime=False` (the initial
-    'working on it' post — total isn't known yet)."""
+def test_footer_block_total_shown_when_runtime_off(common_module, env):
     env.setenv("QAILIFY_COMMENTER", "alice")
     out = common_module.footer_block(include_runtime=False, total_usd=10)
+    assert "Generated in" not in out
+    assert "API cost:" not in out
+    assert "Total API cost on this PR: $10.0000" in out
+
+
+def test_footer_block_zero_total_shown_when_requested(common_module, env):
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    out = common_module.footer_block(include_runtime=False, total_usd=0.0)
+    assert "Total API cost on this PR: $0.0000" in out
+
+
+def test_footer_block_total_omitted_by_default(common_module, env):
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    out = common_module.footer_block(include_runtime=False)
     assert "Total API cost" not in out
 
 
@@ -374,6 +391,34 @@ def test_read_cumulative_cost_absent(common_module):
 
 def test_read_cumulative_cost_empty(common_module):
     assert common_module.read_cumulative_cost("") == 0.0
+
+
+def test_current_cumulative_cost_reads_latest_plan(common_module, monkeypatch):
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4200_"
+    monkeypatch.setattr(
+        common_module,
+        "find_comment_by_marker",
+        lambda pr, marker, startswith=False: (
+            "123" if (pr, marker, startswith) == ("42", common_module.PLAN_MARKER, True) else ""
+        ),
+    )
+    monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
+    assert common_module.current_cumulative_cost("42") == 0.42
+
+
+def test_current_cumulative_cost_missing_plan(common_module, monkeypatch):
+    monkeypatch.setattr(common_module, "find_comment_by_marker", lambda *a, **kw: "")
+    assert common_module.current_cumulative_cost("42") == 0.0
+
+
+def test_current_cumulative_cost_read_failure_falls_back(common_module, monkeypatch):
+    monkeypatch.setattr(common_module, "find_comment_by_marker", lambda *a, **kw: "123")
+
+    def boom(cid):
+        raise RuntimeError("nope")
+
+    monkeypatch.setattr(common_module, "get_comment_body", boom)
+    assert common_module.current_cumulative_cost("42") == 0.0
 
 
 def test_update_cumulative_cost_creates_section(common_module, monkeypatch):

@@ -115,6 +115,7 @@ or `<!-- qailify:no-plan:v1 -->` reply) so the thread stays clean.
 | Symptom                                                  | Likely cause                                                                                   |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | No check run starts when you comment                     | Comment didn't start with `@qailify`, or workflow isn't on `main` yet.                         |
+| QAIlify does not appear in `@` autocomplete              | GitHub controls App bot autocomplete. Install the App with the `qailify` slug, then type `@qailify` manually if it is not listed. |
 | Plan posts but is generic / ignores the Linear ticket    | Linear auto-comment didn't fire, or `LINEAR_API_KEY` is invalid. Check the job logs.           |
 | Review fails with `ECONNREFUSED`                         | `start-app-cmd` didn't bring up the app. Check the `app log` tail at the end of the review job. |
 | Review skips all steps                                   | Plan body couldn't be parsed. Ensure the plan still has the `<!-- qailify:plan:v1 -->` marker. |

@@ -80,6 +80,15 @@ def cost_str() -> str:
     return f"${c:.4f}" if c > 0 else ""
 
 
+def total_cost_str(total_usd: float) -> str:
+    """Formatted cumulative PR cost. Unlike cost_str(), zero is meaningful."""
+    return f"${max(total_usd, 0.0):.4f}"
+
+
+def total_cost_part(total_usd: float) -> str:
+    return f"Total API cost on this PR: {total_cost_str(total_usd)}"
+
+
 def trigger_str() -> str:
     r"""`Triggered by @<user>: \`@qailify …\`` snippet for footers, or ''."""
     commenter = os.environ.get("QAILIFY_COMMENTER", "").strip()
@@ -102,22 +111,22 @@ def _runtime_parts() -> list[str]:
     return parts
 
 
-def footer_block(*, include_runtime: bool = True, total_usd: float = 0.0) -> str:
+def footer_block(*, include_runtime: bool = True, total_usd: float | None = None) -> str:
     """Footer block stamped on QAIlify-posted comments.
 
     The trigger line (commenter + raw `@qailify …`) is always shown when
     available. `include_runtime` adds elapsed time + API cost — set False on
-    the initial "working on it" post where neither is known yet. `total_usd`
-    appends a cumulative cost line when > 0 (cumulative across every QAIlify
-    run on this PR; tracked on the plan comment via `update_cumulative_cost`).
+    the initial "working on it" post where neither is known yet.
+    `total_usd=None` omits the cumulative line; any float, including 0.0,
+    appends it (tracked on the plan comment via `update_cumulative_cost`).
     """
     parts = []
     if t := trigger_str():
         parts.append(t)
     if include_runtime:
         parts.extend(_runtime_parts())
-        if total_usd > 0:
-            parts.append(f"Total API cost on this PR: ${total_usd:.4f}")
+    if total_usd is not None:
+        parts.append(total_cost_part(total_usd))
     return ("\n\n---\n_" + " · ".join(parts) + "_") if parts else ""
 
 
@@ -213,7 +222,7 @@ def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) 
 
     runtime = _runtime_parts()
     if total_usd > 0:
-        runtime.append(f"Total API cost on this PR: ${total_usd:.4f}")
+        runtime.append(total_cost_part(total_usd))
 
     body = head
     if runtime:
@@ -315,6 +324,20 @@ def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
     if new_body != body:
         patch_comment(plan_id, new_body)
     return total
+
+
+def current_cumulative_cost(pr_number: str) -> float:
+    """Read the current cumulative cost from the latest plan comment on a PR."""
+    if not pr_number:
+        return 0.0
+    plan_id = find_comment_by_marker(pr_number, PLAN_MARKER, startswith=True)
+    if not plan_id:
+        return 0.0
+    try:
+        return read_cumulative_cost(get_comment_body(plan_id))
+    except Exception as e:
+        print(f"cost: failed reading cumulative total from plan {plan_id}: {e}", file=sys.stderr)
+        return 0.0
 
 
 def plan_edit_entry() -> str:

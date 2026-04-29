@@ -6,7 +6,9 @@ Automated QA review for GitHub pull requests — powered by [Claude Code](https:
 Tag `@qailify` (or the installed App's `@qailify[bot]` handle) on a PR and the
 bot reads the diff, the linked Linear ticket, and the discussion; drafts a
 step-by-step QA plan; drives a real browser through that plan; and posts the
-results — screenshots included — back to Linear and the PR.
+results — screenshots included — back to Linear and the PR. GitHub controls
+whether installed App bots appear in `@` autocomplete; if QAIlify is not listed,
+typing `@qailify` manually still works.
 
 ## The flow
 
