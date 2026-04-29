@@ -99,12 +99,13 @@ accumulates four independent metadata sections that grow as you work:
   and cost.
 - **Last reviewed** — link to the most recent QA report (Linear comment when
   available, otherwise the PR review-reference comment), the user who triggered
-  the review, and that run's runtime + cumulative-to-date cost. Removed when
-  `@qailify edit_plan` rewrites the plan body, since the prior review no longer
-  applies.
+  the review, and that run's runtime + cumulative-to-date cost when it adds new
+  information. Removed when `@qailify edit_plan` rewrites the plan body, since
+  the prior review no longer applies.
 - **Total API cost on this PR** — total spend across **every** QAIlify run on this PR
-  (plan + every edit + every review). The same total is also surfaced in the
-  PR review-reference comment and in the Linear/PR full report.
+  (plan + every edit + every review). The same total is also surfaced in final
+  review comments only when it is positive and different from that run's API
+  cost. Loading comments do not show the cumulative total.
 
 Errors stack at most once: if Claude fails, finalize posts an error comment;
 the next valid trigger sweeps it (along with any `<!-- qailify:invalid:v1 -->`

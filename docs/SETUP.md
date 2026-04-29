@@ -116,9 +116,10 @@ Install the Linear GitHub integration from
 auto-comments each PR with its linked issue URL whenever the PR title, branch
 name, or description contains an issue ID (e.g. `ABC-123`).
 
-The bot detects Linear tickets by scanning PR body + comments for
-`linear.app/<workspace>/issue/<ID>` URLs — any mechanism that surfaces that URL
-will work (manual paste, Linear auto-comment, description line).
+The bot detects Linear tickets by checking the PR's Linear attachment via the
+Linear API and by scanning PR body + comments for
+`linear.app/<workspace>/issue/<ID>` URLs. Any mechanism that surfaces the URL
+will work too (manual paste, Linear auto-comment, description line).
 
 ## 4. Branded comments (optional)
 

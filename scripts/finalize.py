@@ -537,7 +537,7 @@ def _render_review_files_from_json(pr_number: str) -> bool:
     pr = context.get("pr") or {}
     linear = context.get("linear") or {}
     tickets = linear.get("tickets") or []
-    ticket = tickets[0] if tickets else {}
+    ticket = next((t for t in tickets if t.get("id")), tickets[0] if tickets else {})
     issue_uuid = ticket.get("id", "")
     issue_url = ticket.get("url", "")
 

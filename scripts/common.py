@@ -85,8 +85,21 @@ def total_cost_str(total_usd: float) -> str:
     return f"${max(total_usd, 0.0):.4f}"
 
 
-def total_cost_part(total_usd: float) -> str:
+def total_cost_part(total_usd: float, *, current_usd: float | None = None) -> str:
+    """Formatted cumulative PR cost snippet, or '' when it would be noise.
+
+    We hide the cumulative total when it is zero, and when it renders to the
+    same value as the API cost already shown in the same footer.
+    """
+    if total_usd <= 0:
+        return ""
+    if current_usd and current_usd > 0 and total_cost_str(total_usd) == cost_str_from(current_usd):
+        return ""
     return f"Total API cost on this PR: {total_cost_str(total_usd)}"
+
+
+def cost_str_from(cost: float) -> str:
+    return f"${cost:.4f}" if cost > 0 else ""
 
 
 def trigger_str() -> str:
@@ -117,16 +130,19 @@ def footer_block(*, include_runtime: bool = True, total_usd: float | None = None
     The trigger line (commenter + raw `@qailify …`) is always shown when
     available. `include_runtime` adds elapsed time + API cost — set False on
     the initial "working on it" post where neither is known yet.
-    `total_usd=None` omits the cumulative line; any float, including 0.0,
-    appends it (tracked on the plan comment via `update_cumulative_cost`).
+    `total_usd=None` omits the cumulative line. A positive value appends the
+    cumulative total unless it matches the API cost already shown here.
     """
     parts = []
     if t := trigger_str():
         parts.append(t)
+    runtime_cost = cost_usd() if include_runtime else None
     if include_runtime:
         parts.extend(_runtime_parts())
-    if total_usd is not None:
-        parts.append(total_cost_part(total_usd))
+    if total_usd is not None and (
+        total_part := total_cost_part(total_usd, current_usd=runtime_cost)
+    ):
+        parts.append(total_part)
     return ("\n\n---\n_" + " · ".join(parts) + "_") if parts else ""
 
 
@@ -207,7 +223,7 @@ def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) 
 
     Renders as a header line (link + commenter + raw trigger) and a runtime
     line (elapsed · cost · cumulative). `total_usd` is the cumulative cost
-    across all QAIlify runs on this PR (omitted if 0).
+    across all QAIlify runs on this PR (omitted if 0 or equal to this run).
     """
     if not link_url:
         return ""
@@ -221,8 +237,8 @@ def plan_reviewed_block(link_url: str, link_label: str, total_usd: float = 0.0) 
         head += f" — `{trigger}`"
 
     runtime = _runtime_parts()
-    if total_usd > 0:
-        runtime.append(total_cost_part(total_usd))
+    if total_part := total_cost_part(total_usd, current_usd=cost_usd()):
+        runtime.append(total_part)
 
     body = head
     if runtime:

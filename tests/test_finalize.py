@@ -627,6 +627,37 @@ def test_render_review_files_from_json_linear(fz, env, monkeypatch, tmp_path):
     assert "QA review on Linear" in pr_report.read_text()
 
 
+def test_render_review_files_from_json_prefers_ticket_with_uuid(fz, env, monkeypatch, tmp_path):
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_COMMENTER", "alice")
+    results = tmp_path / "results.json"
+    results.write_text(json.dumps({"results": [{"step": "1.1", "status": "pass"}]}))
+    linear_report = tmp_path / "linear.md"
+    pr_report = tmp_path / "pr.md"
+    uuid_file = tmp_path / "uuid.txt"
+    monkeypatch.setattr(fz, "REVIEW_RESULTS_PATH", str(results))
+    monkeypatch.setattr(fz, "LINEAR_REPORT_PATH", str(linear_report))
+    monkeypatch.setattr(fz, "PR_REVIEW_REF_PATH", str(pr_report))
+    monkeypatch.setattr(fz, "LINEAR_UUID_PATH", str(uuid_file))
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "")
+    monkeypatch.setattr(
+        fz,
+        "read_context_json",
+        lambda: {
+            "pr": {},
+            "linear": {
+                "tickets": [
+                    {"identifier": "ABC-123", "url": "https://linear.app/acme/issue/ABC-123"},
+                    {"id": "lin-1", "identifier": "ABC-456", "url": "https://linear.app/acme/issue/ABC-456"},
+                ]
+            },
+        },
+    )
+    assert fz._render_review_files_from_json("42") is True
+    assert uuid_file.read_text() == "lin-1"
+    assert "QA review on Linear" in pr_report.read_text()
+
+
 def test_review_render_helpers_cover_fallbacks(fz):
     plan, acceptance = fz._split_plan_and_acceptance(f"{fz.PLAN_MARKER}\n## Plan")
     assert "## Plan" in plan
@@ -1075,7 +1106,7 @@ def test_finalize_review_no_pr_report_stamps_footer(fz, env, monkeypatch, tmp_pa
     assert patches[0][0] == "777"
     assert "old body" in patches[0][1]
     assert "Triggered by @alice" in patches[0][1]
-    assert "Total API cost on this PR: $0.0000" in patches[0][1]
+    assert "Total API cost" not in patches[0][1]
 
 
 def test_finalize_review_no_status_posts_fresh(fz, env, monkeypatch, tmp_path):

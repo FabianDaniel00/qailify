@@ -9,7 +9,6 @@ import sys
 import time
 
 from common import (
-    current_cumulative_cost,
     find_comment_by_marker,
     footer_block,
     patch_comment,
@@ -47,13 +46,12 @@ def main() -> None:
 
     title, detail = MESSAGES[command]
     marker = REVIEW_MARKER if command == "review" else "<!-- qailify:status:v1 -->"
-    total_usd = current_cumulative_cost(pr_number)
     body = (
         f"{marker}\n"
         f"## {title}\n\n"
         f"{detail}\n\n"
         f"[View running workflow]({run_url()})"
-        f"{footer_block(include_runtime=False, total_usd=total_usd)}"
+        f"{footer_block(include_runtime=False)}"
     )
 
     # Review comments are reused across re-runs (find by marker, patch in place)
