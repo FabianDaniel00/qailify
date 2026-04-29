@@ -405,6 +405,16 @@ def _post_linear(
     return None
 
 
+def _upload_urls(upload_result: dict, destination: str) -> dict[str, str]:
+    """Return one destination map from upload_all(), accepting older flat maps."""
+    if not isinstance(upload_result, dict):
+        return {}
+    if "linear" in upload_result or "github" in upload_result:
+        urls = upload_result.get(destination) or {}
+        return urls if isinstance(urls, dict) else {}
+    return upload_result if all(isinstance(v, str) for v in upload_result.values()) else {}
+
+
 def _strip_plan_autogen_sections(body: str) -> str:
     """Remove QAIlify metadata/footer regions from a plan body."""
     for marker in (PLAN_FOOTER_MARKER, PLAN_EDITS_MARKER, PLAN_REVIEWED_MARKER, PLAN_TOTALS_MARKER):
@@ -612,17 +622,30 @@ def finalize_review() -> None:
 
     # Upload screenshots (Linear CDN primary, git branch fallback).
     all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
+    screenshot_names = [os.path.basename(p) for p in all_pngs]
     print(f"Screenshots to upload: {len(all_pngs)}")
-    urls = upload_all(repo(), pr_number, run_id(), linear_api_key, git_token)
-    print(f"Screenshots uploaded successfully: {len(urls)} / {len(all_pngs)}")
-    missing = [os.path.basename(p) for p in all_pngs if os.path.basename(p) not in urls]
-    if missing:
-        print(f"Missing screenshot URLs for: {missing}")
-    artifact_note = (
-        f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
-        if missing
-        else ""
+    upload_result = upload_all(repo(), pr_number, run_id(), linear_api_key, git_token)
+    linear_urls = _upload_urls(upload_result, "linear")
+    github_urls = _upload_urls(upload_result, "github")
+    pr_urls = {**linear_urls, **github_urls}
+    print(
+        "Screenshots uploaded: "
+        f"linear={len(linear_urls)} github={len(github_urls)} "
+        f"usable_for_pr={len(pr_urls)} / {len(all_pngs)}"
     )
+    missing_linear = [fn for fn in screenshot_names if fn not in linear_urls]
+    missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
+    if missing_linear:
+        print(f"Missing Linear screenshot URLs for: {missing_linear}")
+    if missing_pr:
+        print(f"Missing PR screenshot URLs for: {missing_pr}")
+
+    def artifact_note(missing: list[str]) -> str:
+        return (
+            f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
+            if missing
+            else ""
+        )
 
     # Bump the cumulative cost on the plan comment FIRST so the new total can
     # be threaded through every comment we stamp (PR + Linear + plan).
@@ -632,55 +655,69 @@ def finalize_review() -> None:
 
     # Post the full report to Linear (if we have a ticket + key + report file).
     linear_url = None
-    linear_ready = (
-        os.path.exists(LINEAR_REPORT_PATH)
-        and os.path.getsize(LINEAR_REPORT_PATH) > 0
-        and os.path.exists(LINEAR_UUID_PATH)
-        and linear_api_key
-    )
-    print(
-        f"Linear report ready: {linear_ready} "
-        f"(report_exists={os.path.exists(LINEAR_REPORT_PATH)}, "
-        f"uuid_exists={os.path.exists(LINEAR_UUID_PATH)}, "
-        f"key={'set' if linear_api_key else 'unset'})"
-    )
-    if linear_ready:
+    context = read_context_json()
+    linear_context = context.get("linear") or {}
+    linked_refs = linear_context.get("linked_refs") or []
+    tickets = linear_context.get("tickets") or []
+    uuid_exists = os.path.exists(LINEAR_UUID_PATH)
+    issue_uuid = ""
+    if uuid_exists:
         with open(LINEAR_UUID_PATH) as f:
             issue_uuid = f.read().strip()
+    report_exists = os.path.exists(LINEAR_REPORT_PATH)
+    report_size = os.path.getsize(LINEAR_REPORT_PATH) if report_exists else 0
+    linear_ready = bool(
+        report_exists and report_size > 0 and uuid_exists and issue_uuid and linear_api_key
+    )
+    print(
+        "Linear routing: "
+        f"key={'set' if linear_api_key else 'unset'} "
+        f"linked_refs={len(linked_refs)} tickets={len(tickets)} "
+        f"uuid={'set' if issue_uuid else 'missing'} "
+        f"report_exists={report_exists} report_size={report_size} "
+        f"ready={linear_ready}"
+    )
+    if linear_ready:
         with open(LINEAR_REPORT_PATH) as f:
-            body = embed(f.read().strip(), urls)
+            body = embed(f.read().strip(), linear_urls)
         # Strip marker — Linear renders HTML comments as visible text.
         body = (
             body.replace("<!-- qailify:review:v1 -->\n", "")
             .replace("<!-- qailify:review:v1 -->", "")
             .strip()
         )
-        body = linearize_github_mentions(body + footer + artifact_note)
-        if issue_uuid:
-            print(f"Posting to Linear issue {issue_uuid}")
-            linear_url = _post_linear(body, issue_uuid, linear_api_key, pr_number)
-            print(f"Linear comment URL: {linear_url}")
+        body = linearize_github_mentions(body + footer + artifact_note(missing_linear))
+        print(f"Posting to Linear issue {issue_uuid}")
+        linear_url = _post_linear(body, issue_uuid, linear_api_key, pr_number)
+        print(f"Linear comment URL: {linear_url or 'not posted'}")
+    elif linear_api_key and linked_refs:
+        print("Linear API key is set but no resolved issue UUID/report is ready; using PR fallback")
 
     # Post / update the PR comment.
     print(f"PR comment report exists: {os.path.exists(PR_REVIEW_REF_PATH)}")
     pr_comment_id = status_id
-    if os.path.exists(PR_REVIEW_REF_PATH):
-        with open(PR_REVIEW_REF_PATH) as f:
-            body = embed(f.read().strip(), urls)
+    pr_report_path = (
+        LINEAR_REPORT_PATH
+        if linear_ready and not linear_url and os.path.exists(LINEAR_REPORT_PATH)
+        else PR_REVIEW_REF_PATH
+    )
+    if os.path.exists(pr_report_path):
+        with open(pr_report_path) as f:
+            body = embed(f.read().strip(), pr_urls)
         if linear_url:
             # Swap the ticket-page URL for the specific comment URL.
             body = re.sub(r"(?<=\()https://linear\.app/[^)#\s]+(?=\))", linear_url, body)
-        body += footer + artifact_note
+        body += footer + artifact_note(missing_pr)
         if status_id:
             patch_comment(status_id, body)
             print(f"Patched review result onto status comment {status_id} ({elapsed_str()})")
         else:
             pr_comment_id = post_comment(pr_number, body)
             print(f"Posted new review comment {pr_comment_id} ({elapsed_str()})")
-    elif status_id and (footer or artifact_note):
+    elif status_id and (footer or artifact_note(missing_pr)):
         try:
             existing = get_comment_body(status_id)
-            patch_comment(status_id, existing + footer + artifact_note)
+            patch_comment(status_id, existing + footer + artifact_note(missing_pr))
             print(f"Stamped footer onto status comment {status_id}")
         except Exception as e:
             print(f"status update failed: {e}", file=sys.stderr)

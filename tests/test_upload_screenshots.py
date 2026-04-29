@@ -154,12 +154,23 @@ def test_linear_upload_one_handles_timeout(us, tmp_path, monkeypatch):
     assert us._linear_upload_one(str(png), "key") is None
 
 
+# ---- _git_branch_upload ------------------------------------------------
+
+
+def test_git_branch_upload_returns_relative_comment_links(us, tmp_path, monkeypatch):
+    png = _make_png(tmp_path / "step-1.png")
+    monkeypatch.setattr(us.subprocess, "run", lambda *a, **kw: _FakeRun(stdout=""))
+    out = us._git_branch_upload([str(png)], "tk", "owner/repo", "42", "99")
+    assert out == {"step-1.png": "../blob/qailify-screenshots/pr-42/run-99/step-1.png?raw=true"}
+    assert "raw.githubusercontent.com" not in out["step-1.png"]
+
+
 # ---- upload_all --------------------------------------------------------
 
 
 def test_upload_all_no_files(us, tmp_path, monkeypatch):
     monkeypatch.setattr(us, "SCREENSHOT_DIR", str(tmp_path))
-    assert us.upload_all("repo", "42", "1", "key", "tk") == {}
+    assert us.upload_all("repo", "42", "1", "key", "tk") == {"linear": {}, "github": {}}
 
 
 def test_upload_all_linear_only(us, tmp_path, monkeypatch):
@@ -172,10 +183,33 @@ def test_upload_all_linear_only(us, tmp_path, monkeypatch):
     monkeypatch.setattr(
         us, "_git_branch_upload", lambda *a, **kw: pytest.fail("git fallback shouldn't run")
     )
-    out = us.upload_all("repo", "42", "1", "key", "tk")
+    out = us.upload_all("repo", "42", "1", "key", "")
     assert out == {
-        "step-1.png": "https://linear/step-1.png",
-        "step-2.png": "https://linear/step-2.png",
+        "linear": {
+            "step-1.png": "https://linear/step-1.png",
+            "step-2.png": "https://linear/step-2.png",
+        },
+        "github": {},
+    }
+
+
+def test_upload_all_tracks_linear_and_github_destinations(us, tmp_path, monkeypatch):
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+    _make_png(shot_dir / "step-1.png")
+    monkeypatch.setattr(us, "SCREENSHOT_DIR", str(shot_dir))
+    monkeypatch.setattr(us, "_linear_upload_one", lambda p, k: "https://linear/step-1.png")
+    monkeypatch.setattr(
+        us,
+        "_git_branch_upload",
+        lambda paths, t, r, pr, rid: {
+            "step-1.png": "../blob/qailify-screenshots/pr-42/run-1/step-1.png?raw=true"
+        },
+    )
+    out = us.upload_all("repo", "42", "1", "key", "tk")
+    assert out["linear"] == {"step-1.png": "https://linear/step-1.png"}
+    assert out["github"] == {
+        "step-1.png": "../blob/qailify-screenshots/pr-42/run-1/step-1.png?raw=true"
     }
 
 
@@ -194,11 +228,18 @@ def test_upload_all_falls_back_to_git_for_failures(us, tmp_path, monkeypatch):
     monkeypatch.setattr(
         us,
         "_git_branch_upload",
-        lambda paths, t, r, pr, rid: {"step-2.png": "https://raw/step-2"},
+        lambda paths, t, r, pr, rid: {
+            "step-1.png": "../blob/qailify-screenshots/pr-42/run-1/step-1.png?raw=true",
+            "step-2.png": "../blob/qailify-screenshots/pr-42/run-1/step-2.png?raw=true",
+        },
     )
     out = us.upload_all("repo", "42", "1", "key", "tk")
-    assert out["step-1.png"] == "https://linear/step-1"
-    assert out["step-2.png"] == "https://raw/step-2"
+    assert out["linear"]["step-1.png"] == "https://linear/step-1"
+    assert "step-2.png" not in out["linear"]
+    assert out["github"]["step-2.png"] == (
+        "../blob/qailify-screenshots/pr-42/run-1/step-2.png?raw=true"
+    )
+    assert "raw.githubusercontent.com" not in out["github"]["step-2.png"]
 
 
 def test_upload_all_no_linear_key_uses_git(us, tmp_path, monkeypatch):
@@ -214,10 +255,15 @@ def test_upload_all_no_linear_key_uses_git(us, tmp_path, monkeypatch):
     monkeypatch.setattr(
         us,
         "_git_branch_upload",
-        lambda paths, t, r, pr, rid: {"step-1.png": "https://raw/step-1"},
+        lambda paths, t, r, pr, rid: {
+            "step-1.png": "../blob/qailify-screenshots/pr-42/run-1/step-1.png?raw=true"
+        },
     )
     out = us.upload_all("repo", "42", "1", "", "tk")
-    assert out == {"step-1.png": "https://raw/step-1"}
+    assert out == {
+        "linear": {},
+        "github": {"step-1.png": "../blob/qailify-screenshots/pr-42/run-1/step-1.png?raw=true"},
+    }
 
 
 def test_upload_all_no_token_skips_git(us, tmp_path, monkeypatch):
@@ -231,4 +277,4 @@ def test_upload_all_no_token_skips_git(us, tmp_path, monkeypatch):
         pytest.fail("git fallback shouldn't run without a token")
 
     monkeypatch.setattr(us, "_git_branch_upload", fail)
-    assert us.upload_all("repo", "42", "1", "key", "") == {}
+    assert us.upload_all("repo", "42", "1", "key", "") == {"linear": {}, "github": {}}

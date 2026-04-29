@@ -318,7 +318,7 @@ def four_section_body(common_module):
         f"{common_module.PLAN_FOOTER_MARKER}\n_trigger_\n\n"
         f"{common_module.PLAN_EDITS_MARKER}\n**Edits:**\n- bullet\n\n"
         f"{common_module.PLAN_REVIEWED_MARKER}\n**Last reviewed:** ...\n\n"
-        f"{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.5_"
+        f"{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.5_"
     )
 
 
@@ -351,7 +351,9 @@ def test_strip_section_no_match(common_module):
 
 def test_strip_section_only_section_drops_separator(common_module):
     """When the section is the entire footer region, drop the dangling `---` too."""
-    body = f"[plan body]\n\n---\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.5_"
+    body = (
+        f"[plan body]\n\n---\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.5_"
+    )
     out = common_module.strip_section(body, common_module.PLAN_TOTALS_MARKER)
     assert "[plan body]" in out
     assert "---" not in out
@@ -381,7 +383,7 @@ def test_strip_from_marker_no_separator(common_module):
 
 
 def test_read_cumulative_cost_present(common_module):
-    body = f"...\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4231_"
+    body = f"...\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4231_"
     assert common_module.read_cumulative_cost(body) == 0.4231
 
 
@@ -394,7 +396,7 @@ def test_read_cumulative_cost_empty(common_module):
 
 
 def test_current_cumulative_cost_reads_latest_plan(common_module, monkeypatch):
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4200_"
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4200_"
     monkeypatch.setattr(
         common_module,
         "find_comment_by_marker",
@@ -429,17 +431,19 @@ def test_update_cumulative_cost_creates_section(common_module, monkeypatch):
     assert total == 0.05
     assert len(patches) == 1
     assert "$0.0500" in patches[0][1]
+    assert "Total API cost on this PR: $0.0500" in patches[0][1]
     assert common_module.PLAN_TOTALS_MARKER in patches[0][1]
 
 
 def test_update_cumulative_cost_bumps_existing(common_module, monkeypatch):
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.10_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
     total = common_module.update_cumulative_cost("123", 0.05)
     assert total == pytest.approx(0.15)
     assert "$0.1500" in patches[0][1]
+    assert "Total API cost on this PR: $0.1500" in patches[0][1]
     # Make sure we didn't duplicate the section.
     assert patches[0][1].count(common_module.PLAN_TOTALS_MARKER) == 1
 
@@ -451,7 +455,7 @@ def test_update_cumulative_cost_empty_id(common_module):
 def test_update_cumulative_cost_zero_increment_returns_current(common_module, monkeypatch):
     """Zero increment returns the current total. If the existing format already
     matches the canonical `$X.XXXX` rendering, no patch is sent."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.4200_"
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.4200_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -463,7 +467,7 @@ def test_update_cumulative_cost_zero_increment_returns_current(common_module, mo
 def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
     """Non-canonical existing format ($0.42) gets rewritten to $0.4200 even
     when the increment is zero — keeps every plan-totals line consistent."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.42_"
     patches = []
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: patches.append((cid, b)))
@@ -473,7 +477,7 @@ def test_update_cumulative_cost_normalizes_format(common_module, monkeypatch):
 
 def test_update_cumulative_cost_negative_increment_clamped(common_module, monkeypatch):
     """Negative increments are clamped to 0 (no rollback)."""
-    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
+    body = f"[plan]\n\n{common_module.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.10_"
     monkeypatch.setattr(common_module, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(common_module, "patch_comment", lambda cid, b: None)
     total = common_module.update_cumulative_cost("123", -1.0)

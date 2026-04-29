@@ -286,7 +286,7 @@ def strip_from_marker(body: str, marker: str) -> str:
 
 
 PLAN_TOTALS_PATTERN = re.compile(
-    rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n_Cumulative API cost: \$([0-9.]+)_"
+    rf"{re.escape(PLAN_TOTALS_MARKER)}\s*\n_Total API cost on this PR: \$([0-9.]+)_"
 )
 
 
@@ -316,7 +316,7 @@ def update_cumulative_cost(plan_id: str, increment_usd: float) -> float:
     total = read_cumulative_cost(body) + max(increment_usd, 0.0)
     if total <= 0:
         return 0.0
-    new_block = f"{PLAN_TOTALS_MARKER}\n_Cumulative API cost: ${total:.4f}_"
+    new_block = f"{PLAN_TOTALS_MARKER}\n_Total API cost on this PR: ${total:.4f}_"
     if PLAN_TOTALS_PATTERN.search(body):
         new_body = PLAN_TOTALS_PATTERN.sub(new_block, body, count=1)
     else:

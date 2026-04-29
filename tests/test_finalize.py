@@ -271,7 +271,7 @@ def test_stamp_review_link_no_link_skips(fz, monkeypatch, capsys):
 
 def test_stamp_review_link_prefers_linear(fz, monkeypatch):
     patches = []
-    body = f"[plan]\n\n{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
+    body = f"[plan]\n\n{fz.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.42_"
     monkeypatch.setattr(fz, "get_comment_body", lambda cid: body)
     monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
     fz._stamp_review_link_on_plan("123", "https://linear.app/x", "https://pr#1", total_usd=0.42)
@@ -297,7 +297,7 @@ def test_stamp_review_link_replaces_existing(fz, monkeypatch):
     body = (
         "[plan]\n\n"
         f"{fz.PLAN_REVIEWED_MARKER}\n**Last reviewed:** [old](url)\n\n"
-        f"{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.10_"
+        f"{fz.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.10_"
     )
     patches = []
     monkeypatch.setattr(fz, "get_comment_body", lambda cid: body)
@@ -382,7 +382,7 @@ def test_append_edit_entry_drops_stale_review_keeps_totals(fz, monkeypatch):
         "<!-- qailify:plan:v1 -->\n## QA Plan\nbody\n\n---\n"
         f"{fz.PLAN_FOOTER_MARKER}\n_trigger_\n\n"
         f"{fz.PLAN_REVIEWED_MARKER}\n**Last reviewed:** [old](url)\n\n"
-        f"{fz.PLAN_TOTALS_MARKER}\n_Cumulative API cost: $0.42_"
+        f"{fz.PLAN_TOTALS_MARKER}\n_Total API cost on this PR: $0.42_"
     )
     patches = _setup_edit_entry_test(
         fz, monkeypatch, pre_edit=pre_edit, current_body="<!-- qailify:plan:v1 -->\nedited"
@@ -391,7 +391,7 @@ def test_append_edit_entry_drops_stale_review_keeps_totals(fz, monkeypatch):
     body = patches[0][1]
     assert fz.PLAN_REVIEWED_MARKER not in body  # dropped
     assert fz.PLAN_TOTALS_MARKER in body  # preserved
-    assert "Cumulative API cost: $0.42" in body
+    assert "Total API cost on this PR: $0.42" in body
 
 
 def test_append_edit_entry_legacy_plan_no_pre_edit(fz, monkeypatch, capsys):
@@ -889,6 +889,157 @@ def test_finalize_review_linear_success(fz, env, monkeypatch, tmp_path):
     assert "https://linear.app/orig" not in pr_patch[1]
     # Plan stamped with the Linear URL (preferred over PR fallback).
     assert stamps[0][1] == "https://linear.app/c/specific"
+
+
+def _fake_embed(text, urls):
+    for filename, url in urls.items():
+        text = text.replace(f"📸 {filename}", f"![{filename.removesuffix('.png')}]({url})")
+    return text
+
+
+def test_finalize_review_linear_uses_only_linear_screenshot_urls(fz, env, monkeypatch, tmp_path):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "review")
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
+    env.setenv("LINEAR_API_KEY", "key")
+
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+    (shot_dir / "step-1.png").write_bytes(b"png")
+    fake_mod = type("M", (), {})
+    fake_mod.SCREENSHOT_DIR = str(shot_dir)
+    fake_mod.embed = staticmethod(_fake_embed)
+    fake_mod.upload_all = staticmethod(
+        lambda *a, **kw: {
+            "linear": {"step-1.png": "https://linear-cdn/step-1.png"},
+            "github": {
+                "step-1.png": "../blob/qailify-screenshots/pr-42/run-12345/step-1.png?raw=true"
+            },
+        }
+    )
+    monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
+
+    files = _stub_review_files(
+        monkeypatch,
+        tmp_path,
+        linear_body="<!-- qailify:review:v1 -->\nFull report 📸 step-1.png",
+        pr_body="<!-- qailify:review:v1 -->\nSee [QA review on Linear](https://linear.app/orig)",
+    )
+    _wire_review_io(monkeypatch, fz, files)
+
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
+    monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.50)
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.30)
+    posted = []
+    monkeypatch.setattr(
+        fz, "_post_linear", lambda body, *a, **kw: posted.append(body) or "https://linear.app/c/1"
+    )
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: None)
+    monkeypatch.setattr(fz, "_stamp_review_link_on_plan", lambda *a, **kw: None)
+
+    fz.finalize_review()
+
+    assert "https://linear-cdn/step-1.png" in posted[0]
+    assert "../blob/qailify-screenshots" not in posted[0]
+
+
+def test_finalize_review_linear_post_failure_full_pr_fallback_uses_github_urls(
+    fz, env, monkeypatch, tmp_path
+):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "review")
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
+    env.setenv("LINEAR_API_KEY", "key")
+
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+    (shot_dir / "step-1.png").write_bytes(b"png")
+    github_url = "../blob/qailify-screenshots/pr-42/run-12345/step-1.png?raw=true"
+    fake_mod = type("M", (), {})
+    fake_mod.SCREENSHOT_DIR = str(shot_dir)
+    fake_mod.embed = staticmethod(_fake_embed)
+    fake_mod.upload_all = staticmethod(
+        lambda *a, **kw: {"linear": {}, "github": {"step-1.png": github_url}}
+    )
+    monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
+
+    files = _stub_review_files(
+        monkeypatch,
+        tmp_path,
+        linear_body="<!-- qailify:review:v1 -->\nFull report 📸 step-1.png",
+        pr_body="<!-- qailify:review:v1 -->\nSee [QA review on Linear](https://linear.app/orig)",
+    )
+    _wire_review_io(monkeypatch, fz, files)
+
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
+    monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.50)
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.30)
+    monkeypatch.setattr(fz, "_post_linear", lambda *a, **kw: None)
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    stamps = []
+    monkeypatch.setattr(
+        fz,
+        "_stamp_review_link_on_plan",
+        lambda pid, lin, pr, total_usd=0: stamps.append((pid, lin, pr, total_usd)),
+    )
+
+    fz.finalize_review()
+
+    pr_patch = next(p for p in patches if p[0] == "777")
+    assert "Full report" in pr_patch[1]
+    assert "QA review on Linear" not in pr_patch[1]
+    assert github_url in pr_patch[1]
+    assert "raw.githubusercontent.com" not in pr_patch[1]
+    assert stamps[0][1] is None
+    assert "issuecomment-777" in stamps[0][2]
+
+
+def test_finalize_review_linear_key_missing_uuid_uses_full_pr_fallback(
+    fz, env, monkeypatch, tmp_path
+):
+    env.setenv("OUTCOME", "success")
+    env.setenv("COMMAND", "review")
+    env.setenv("PR_NUMBER", "42")
+    env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
+    env.setenv("LINEAR_API_KEY", "key")
+
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+    (shot_dir / "step-1.png").write_bytes(b"png")
+    github_url = "../blob/qailify-screenshots/pr-42/run-12345/step-1.png?raw=true"
+    fake_mod = type("M", (), {})
+    fake_mod.SCREENSHOT_DIR = str(shot_dir)
+    fake_mod.embed = staticmethod(_fake_embed)
+    fake_mod.upload_all = staticmethod(
+        lambda *a, **kw: {"linear": {}, "github": {"step-1.png": github_url}}
+    )
+    monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
+
+    files = _stub_review_files(
+        monkeypatch,
+        tmp_path,
+        linear_uuid="",
+        linear_body="",
+        pr_body="<!-- qailify:review:v1 -->\nPR fallback full report 📸 step-1.png",
+    )
+    _wire_review_io(monkeypatch, fz, files)
+
+    monkeypatch.setattr(fz, "_find_plan_comment", lambda: "999")
+    monkeypatch.setattr(fz, "update_cumulative_cost", lambda pid, inc: 0.50)
+    monkeypatch.setattr(fz, "cost_usd", lambda: 0.30)
+    monkeypatch.setattr(fz, "_post_linear", lambda *a, **kw: pytest.fail("no UUID"))
+    patches = []
+    monkeypatch.setattr(fz, "patch_comment", lambda cid, b: patches.append((cid, b)))
+    monkeypatch.setattr(fz, "_stamp_review_link_on_plan", lambda *a, **kw: None)
+
+    fz.finalize_review()
+
+    pr_patch = next(p for p in patches if p[0] == "777")
+    assert "PR fallback full report" in pr_patch[1]
+    assert github_url in pr_patch[1]
 
 
 def test_finalize_review_no_pr_report_stamps_footer(fz, env, monkeypatch, tmp_path):
