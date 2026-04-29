@@ -12,6 +12,9 @@ will publish `/tmp/qailify-plan.md`.
 - `QAILIFY_APP_LOGIN_PROMPT` is optional login guidance. If present, the plan's
   pre-flight persona must be a signed-in test user and steps may assume the review
   will log in first.
+- Treat login credentials as sensitive. Use login guidance only to describe the
+  signed-in persona; never include the password or password-like values in the
+  generated plan.
 
 ## Plan rules
 

@@ -180,6 +180,7 @@ def test_footer_block_with_runtime_and_total(common_module, env, tmp_path):
     assert "Generated in 1m 5s" in out
     assert "API cost: $0.1200" in out
     assert "Total API cost on this PR: $0.4200" in out
+    assert "API cost: $0.1200_\n_Total API cost on this PR: $0.4200" in out
 
 
 def test_footer_block_omits_total_matching_runtime_api_cost(common_module, env, tmp_path):
@@ -197,6 +198,7 @@ def test_footer_block_total_shown_when_runtime_off(common_module, env):
     assert "Generated in" not in out
     assert "API cost:" not in out
     assert "Total API cost on this PR: $10.0000" in out
+    assert out.endswith("_Total API cost on this PR: $10.0000_")
 
 
 def test_footer_block_zero_total_omitted_when_requested(common_module, env):
@@ -212,6 +214,42 @@ def test_footer_block_total_omitted_by_default(common_module, env):
 
 
 # ---- Linear mention conversion -----------------------------------------
+
+
+def test_redact_sensitive_text_removes_password_values(common_module, env):
+    env.setenv(
+        "QAILIFY_APP_LOGIN_PROMPT",
+        "Sign in with email demo@qailify.dev and password qailify-demo.",
+    )
+    out = common_module.redact_sensitive_text(
+        "Use password qailify-demo. Retried with qailify-demo. username/password and steps."
+    )
+    assert "qailify-demo" not in out
+    assert "password [redacted]" in out
+    assert "username/password and steps" in out
+
+
+def test_redact_sensitive_text_handles_quoted_password(common_module):
+    out = common_module.redact_sensitive_text(
+        'Login password: "secret123"; {"password": "json-secret"}; keep password-like text.'
+    )
+    assert "secret123" not in out
+    assert "json-secret" not in out
+    assert 'password: "[redacted]"' in out
+    assert '"password": "[redacted]"' in out
+    assert "password-like text" in out
+
+
+def test_gh_input_json_redacts_password(common_module, env):
+    env.setenv("QAILIFY_APP_LOGIN_PROMPT", "password qailify-demo")
+    path = common_module._gh_input_json("Result used password qailify-demo.")
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        assert "qailify-demo" not in data["body"]
+        assert "[redacted]" in data["body"]
+    finally:
+        os.unlink(path)
 
 
 def test_linearize_github_mentions_replaces_known_users(common_module):

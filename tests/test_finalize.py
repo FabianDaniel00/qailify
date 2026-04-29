@@ -31,6 +31,7 @@ def test_error_body_minimal(fz):
     assert "<!-- qailify:error:v1 -->" in out
     assert "## ❌ QAIlify — error in `plan`" in out
     assert "@alice" in out
+    assert "**Likely cause:**" in out
     assert "missing `ANTHROPIC_API_KEY` secret" in out
     assert "app failed to start" not in out  # plan doesn't boot the app
 
@@ -63,6 +64,12 @@ def test_error_body_includes_failed_after(fz, env):
     env.setenv("QAILIFY_START_TIME", str(int(time.time()) - 90))
     out = fz.error_body("plan", "alice", "")
     assert "_Failed after 1m 30s_" in out
+    assert "Generated in" not in out
+
+
+def test_error_body_extracts_likely_cause(fz):
+    out = fz.error_body("review", "alice", "Error: ECONNREFUSED http://localhost:3000")
+    assert "The app failed to start or was unreachable" in out
 
 
 # ---- _find_plan_comment ------------------------------------------------
@@ -550,6 +557,22 @@ def test_post_linear_skips_non_qailify_comments(fz, monkeypatch):
     assert fz._post_linear("body", "uuid", "key", "42") == "https://new"
 
 
+def test_post_linear_redacts_password(fz, env, monkeypatch):
+    env.setenv("QAILIFY_APP_LOGIN_PROMPT", "Use password qailify-demo.")
+    calls = []
+
+    def fake(query, key):
+        calls.append(query["query"])
+        if "issue(id" in query["query"]:
+            return {"issue": {"comments": {"nodes": []}}}
+        return {"commentCreate": {"success": True, "comment": {"url": "https://new"}}}
+
+    monkeypatch.setattr(fz, "_linear_graphql", fake)
+    assert fz._post_linear("Report says password qailify-demo.", "uuid", "key", "42")
+    assert "qailify-demo" not in calls[-1]
+    assert "[redacted]" in calls[-1]
+
+
 # ---- review JSON rendering ---------------------------------------------
 
 
@@ -889,11 +912,18 @@ def test_finalize_review_linear_success(fz, env, monkeypatch, tmp_path):
     env.setenv("PR_NUMBER", "42")
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
     env.setenv("LINEAR_API_KEY", "key")
+    env.setenv("GH_TOKEN", "tk")
 
     fake_mod = type("M", (), {})
     fake_mod.SCREENSHOT_DIR = str(tmp_path / "shots")
     fake_mod.embed = staticmethod(lambda text, urls: text)
-    fake_mod.upload_all = staticmethod(lambda *a, **kw: {})
+    upload_calls = []
+
+    def fake_upload(repo, pr, rid, linear_key, git_key):
+        upload_calls.append((linear_key, git_key))
+        return {}
+
+    fake_mod.upload_all = staticmethod(fake_upload)
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
     files = _stub_review_files(
@@ -924,6 +954,8 @@ def test_finalize_review_linear_success(fz, env, monkeypatch, tmp_path):
     assert "https://linear.app/orig" not in pr_patch[1]
     # Plan stamped with the Linear URL (preferred over PR fallback).
     assert stamps[0][1] == "https://linear.app/c/specific"
+    # Linear was the destination, so screenshots were not pushed to GitHub.
+    assert upload_calls == [("key", "")]
 
 
 def _fake_embed(text, urls):
@@ -938,6 +970,7 @@ def test_finalize_review_linear_uses_only_linear_screenshot_urls(fz, env, monkey
     env.setenv("PR_NUMBER", "42")
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
     env.setenv("LINEAR_API_KEY", "key")
+    env.setenv("GH_TOKEN", "tk")
 
     shot_dir = tmp_path / "shots"
     shot_dir.mkdir()
@@ -945,14 +978,14 @@ def test_finalize_review_linear_uses_only_linear_screenshot_urls(fz, env, monkey
     fake_mod = type("M", (), {})
     fake_mod.SCREENSHOT_DIR = str(shot_dir)
     fake_mod.embed = staticmethod(_fake_embed)
-    fake_mod.upload_all = staticmethod(
-        lambda *a, **kw: {
-            "linear": {"step-1.png": "https://linear-cdn/step-1.png"},
-            "github": {
-                "step-1.png": "../blob/qailify-screenshots/pr-42/run-12345/step-1.png?raw=true"
-            },
-        }
-    )
+    upload_calls = []
+
+    def fake_upload(repo, pr, rid, linear_key, git_key):
+        upload_calls.append((linear_key, git_key))
+        assert git_key == ""
+        return {"linear": {"step-1.png": "https://linear-cdn/step-1.png"}, "github": {}}
+
+    fake_mod.upload_all = staticmethod(fake_upload)
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
     files = _stub_review_files(
@@ -977,6 +1010,7 @@ def test_finalize_review_linear_uses_only_linear_screenshot_urls(fz, env, monkey
 
     assert "https://linear-cdn/step-1.png" in posted[0]
     assert "../blob/qailify-screenshots" not in posted[0]
+    assert upload_calls == [("key", "")]
 
 
 def test_finalize_review_linear_post_failure_full_pr_fallback_uses_github_urls(
@@ -987,6 +1021,7 @@ def test_finalize_review_linear_post_failure_full_pr_fallback_uses_github_urls(
     env.setenv("PR_NUMBER", "42")
     env.setenv("QAILIFY_STATUS_COMMENT_ID", "777")
     env.setenv("LINEAR_API_KEY", "key")
+    env.setenv("GH_TOKEN", "tk")
 
     shot_dir = tmp_path / "shots"
     shot_dir.mkdir()
@@ -995,9 +1030,15 @@ def test_finalize_review_linear_post_failure_full_pr_fallback_uses_github_urls(
     fake_mod = type("M", (), {})
     fake_mod.SCREENSHOT_DIR = str(shot_dir)
     fake_mod.embed = staticmethod(_fake_embed)
-    fake_mod.upload_all = staticmethod(
-        lambda *a, **kw: {"linear": {}, "github": {"step-1.png": github_url}}
-    )
+    upload_calls = []
+
+    def fake_upload(repo, pr, rid, linear_key, git_key):
+        upload_calls.append((linear_key, git_key))
+        if git_key:
+            return {"linear": {}, "github": {"step-1.png": github_url}}
+        return {"linear": {}, "github": {}}
+
+    fake_mod.upload_all = staticmethod(fake_upload)
     monkeypatch.setitem(sys.modules, "upload_screenshots", fake_mod)
 
     files = _stub_review_files(
@@ -1030,6 +1071,7 @@ def test_finalize_review_linear_post_failure_full_pr_fallback_uses_github_urls(
     assert "raw.githubusercontent.com" not in pr_patch[1]
     assert stamps[0][1] is None
     assert "issuecomment-777" in stamps[0][2]
+    assert upload_calls == [("key", ""), ("", "tk")]
 
 
 def test_finalize_review_linear_key_missing_uuid_uses_full_pr_fallback(

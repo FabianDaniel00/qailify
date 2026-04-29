@@ -31,6 +31,7 @@ from common import (
     plan_reviewed_block,
     post_comment,
     read_context_json,
+    redact_sensitive_text,
     repo,
     run_id,
     run_url,
@@ -128,10 +129,12 @@ def _patch_edit_plan_from_file(status_id: str) -> bool:
 
 
 def error_body(command: str, commenter: str, claude_output: str) -> str:
+    reason = _error_reason(command, claude_output)
     parts = [
         "<!-- qailify:error:v1 -->\n",
         f"## ❌ QAIlify — error in `{command}`\n\n",
         f"Something went wrong. @{commenter}, see the [workflow logs]({run_url()}).\n",
+        f"\n**Likely cause:** {reason}\n",
     ]
     if e := elapsed_str():
         parts.append(f"_Failed after {e}_\n")
@@ -144,7 +147,40 @@ def error_body(command: str, commenter: str, claude_output: str) -> str:
         + ", or Claude hit the turn limit — if the latter, run the command again."
     )
     parts.append(f"\n> _Common causes: {common_causes}_")
-    return "".join(parts) + footer_block()
+    return "".join(parts) + footer_block(include_elapsed=False)
+
+
+def _error_reason(command: str, claude_output: str) -> str:
+    """Best-effort one-line reason for the user-facing error comment."""
+    text = (claude_output or "").strip()
+    lower = text.lower()
+    if "anthropic_api_key" in lower or "api key" in lower or "authentication" in lower:
+        return "Claude authentication failed; check the `ANTHROPIC_API_KEY` secret."
+    if "rate limit" in lower or "429" in lower:
+        return "Claude API rate limiting stopped the run."
+    if "credit" in lower or "billing" in lower or "quota" in lower:
+        return "Claude API billing or quota limits stopped the run."
+    if "max turns" in lower or "turn limit" in lower or "too many turns" in lower:
+        return "Claude hit the turn limit before finishing."
+    if "timed out" in lower or "timeout" in lower:
+        return "A command timed out before QAIlify could finish."
+    if command == "review" and any(
+        needle in lower
+        for needle in (
+            "app failed to start",
+            "connection refused",
+            "err_connection_refused",
+            "econnrefused",
+            "start_app_cmd",
+            "npm error",
+        )
+    ):
+        return "The app failed to start or was unreachable during the browser review."
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith(("```", "{", "}", "[")):
+            return line[:180] + ("…" if len(line) > 180 else "")
+    return "QAIlify did not receive a detailed error from Claude; check the workflow logs."
 
 
 def _stamp_plan_initial_footer(status_id: str) -> None:
@@ -369,6 +405,7 @@ def _post_linear(
 ) -> str | None:
     """Upsert the Linear review comment. Returns the comment URL or None on
     any failure (caller falls back to PR-only comment + PR review-link)."""
+    report_body = redact_sensitive_text(report_body)
     q = {"query": f'{{ issue(id: "{issue_uuid}") {{ comments {{ nodes {{ id body }} }} }} }}'}
     nodes = (_linear_graphql(q, linear_api_key).get("issue") or {}).get("comments", {}).get(
         "nodes"
@@ -620,40 +657,8 @@ def finalize_review() -> None:
     # Markdown. Legacy prompt outputs are still supported by the file fallback.
     _render_review_files_from_json(pr_number)
 
-    # Upload screenshots (Linear CDN primary, git branch fallback).
-    all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
-    screenshot_names = [os.path.basename(p) for p in all_pngs]
-    print(f"Screenshots to upload: {len(all_pngs)}")
-    upload_result = upload_all(repo(), pr_number, run_id(), linear_api_key, git_token)
-    linear_urls = _upload_urls(upload_result, "linear")
-    github_urls = _upload_urls(upload_result, "github")
-    pr_urls = {**linear_urls, **github_urls}
-    print(
-        "Screenshots uploaded: "
-        f"linear={len(linear_urls)} github={len(github_urls)} "
-        f"usable_for_pr={len(pr_urls)} / {len(all_pngs)}"
-    )
-    missing_linear = [fn for fn in screenshot_names if fn not in linear_urls]
-    missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
-    if missing_linear:
-        print(f"Missing Linear screenshot URLs for: {missing_linear}")
-    if missing_pr:
-        print(f"Missing PR screenshot URLs for: {missing_pr}")
-
-    def artifact_note(missing: list[str]) -> str:
-        return (
-            f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
-            if missing
-            else ""
-        )
-
-    # Bump the cumulative cost on the plan comment FIRST so the new total can
-    # be threaded through every comment we stamp (PR + Linear + plan).
-    plan_id = _find_plan_comment()
-    new_total = update_cumulative_cost(plan_id, cost_usd()) if plan_id else 0.0
-    footer = footer_block(total_usd=new_total)
-
-    # Post the full report to Linear (if we have a ticket + key + report file).
+    # Work out Linear routing before uploads. When Linear is the primary
+    # destination, we skip GitHub screenshot upload unless Linear posting fails.
     linear_url = None
     context = read_context_json()
     linear_context = context.get("linear") or {}
@@ -677,6 +682,42 @@ def finalize_review() -> None:
         f"report_exists={report_exists} report_size={report_size} "
         f"ready={linear_ready}"
     )
+
+    # Upload screenshots (Linear CDN primary, git branch fallback).
+    all_pngs = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
+    screenshot_names = [os.path.basename(p) for p in all_pngs]
+    print(f"Screenshots to upload: {len(all_pngs)}")
+    initial_git_token = "" if linear_ready else git_token
+    upload_result = upload_all(repo(), pr_number, run_id(), linear_api_key, initial_git_token)
+    linear_urls = _upload_urls(upload_result, "linear")
+    github_urls = _upload_urls(upload_result, "github")
+    pr_urls = {**linear_urls, **github_urls}
+    print(
+        "Screenshots uploaded: "
+        f"linear={len(linear_urls)} github={len(github_urls)} "
+        f"usable_for_pr={len(pr_urls)} / {len(all_pngs)}"
+    )
+    missing_linear = [fn for fn in screenshot_names if fn not in linear_urls]
+    missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
+    if missing_linear:
+        print(f"Missing Linear screenshot URLs for: {missing_linear}")
+    if missing_pr and not linear_ready:
+        print(f"Missing PR screenshot URLs for: {missing_pr}")
+
+    def artifact_note(missing: list[str]) -> str:
+        return (
+            f"\n\n_📁 Screenshots: [download from this GitHub Actions run]({run_url()})_"
+            if missing
+            else ""
+        )
+
+    # Bump the cumulative cost on the plan comment FIRST so the new total can
+    # be threaded through every comment we stamp (PR + Linear + plan).
+    plan_id = _find_plan_comment()
+    new_total = update_cumulative_cost(plan_id, cost_usd()) if plan_id else 0.0
+    footer = footer_block(total_usd=new_total)
+
+    # Post the full report to Linear (if we have a ticket + key + report file).
     if linear_ready:
         with open(LINEAR_REPORT_PATH) as f:
             body = embed(f.read().strip(), linear_urls)
@@ -692,6 +733,15 @@ def finalize_review() -> None:
         print(f"Linear comment URL: {linear_url or 'not posted'}")
     elif linear_api_key and linked_refs:
         print("Linear API key is set but no resolved issue UUID/report is ready; using PR fallback")
+
+    if linear_ready and not linear_url and git_token:
+        print("Linear post failed; uploading screenshots to GitHub for PR fallback")
+        github_upload = upload_all(repo(), pr_number, run_id(), "", git_token)
+        github_urls.update(_upload_urls(github_upload, "github"))
+        pr_urls = {**linear_urls, **github_urls}
+        missing_pr = [fn for fn in screenshot_names if fn not in pr_urls]
+        if missing_pr:
+            print(f"Missing PR screenshot URLs for: {missing_pr}")
 
     # Post / update the PR comment.
     print(f"PR comment report exists: {os.path.exists(PR_REVIEW_REF_PATH)}")

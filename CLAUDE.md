@@ -136,7 +136,7 @@ Treat these as production code:
 Three knobs flow end-to-end and need to stay in sync wherever they're consumed:
 
 - **`effort`** (`low` | `normal` | `high`): plan step cap (3/6/10), Claude `--max-turns`, review retries, sleep duration, cross-browser/mobile coverage. Defined in `action.yml`, validated in `parse_command.py`, consumed in all three prompt files. If you add a new effort-sensitive behavior, update both action.yml's `--max-turns` ternary AND the corresponding prompt's effort table.
-- **`LINEAR_API_KEY`**: optional. When unset, `review` inlines the full report on the PR; when set, the report goes on the linked Linear issue and the PR gets a short reference comment. The fallback path matters — `upload_screenshots.py` has both a Linear `fileUpload` primary path and a `qailify-screenshots` git branch fallback that uses GitHub comment-safe relative image links for private repos.
+- **`LINEAR_API_KEY`**: optional. When unset, `review` inlines the full report on the PR; when set, the report goes on the linked Linear issue and the PR gets a short reference comment. The fallback path matters — `upload_screenshots.py` has both a Linear `fileUpload` primary path and a `qailify-screenshots` git branch fallback that uses GitHub comment-safe relative image links for private repos. When Linear is ready, finalize uploads screenshots to Linear first and only pushes to GitHub if posting the Linear report fails.
 - **`app-login-prompt`**: optional. Passed to plan/review prompts as
   `QAILIFY_APP_LOGIN_PROMPT`; review must sign in before executing plan steps
   when it is set. The sample and demo apps use `demo@qailify.dev` /
