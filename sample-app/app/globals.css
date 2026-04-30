@@ -23,9 +23,9 @@ body {
   font-family:
     system-ui,
     -apple-system,
-    "Segoe UI",
+    'Segoe UI',
     Roboto,
-    "Helvetica Neue",
+    'Helvetica Neue',
     Arial,
     sans-serif;
   font-size: 16px;
@@ -121,7 +121,7 @@ form.new-todo {
   margin-bottom: 1rem;
 }
 
-form.new-todo input[type="text"] {
+form.new-todo input[type='text'] {
   flex: 1;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--border);
@@ -131,7 +131,7 @@ form.new-todo input[type="text"] {
   background: #fff;
 }
 
-form.new-todo input[type="text"]:focus {
+form.new-todo input[type='text']:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -175,7 +175,7 @@ li.todo {
   background: #fff;
 }
 
-li.todo input[type="checkbox"] {
+li.todo input[type='checkbox'] {
   width: 1.125rem;
   height: 1.125rem;
   accent-color: var(--accent);
