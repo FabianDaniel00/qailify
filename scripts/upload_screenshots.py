@@ -1,10 +1,11 @@
-"""Upload QA screenshots. Returns {filename: public_url} dict.
+"""Upload QA screenshots. Returns destination-specific URL maps.
 
 Strategy:
   1. Primary: Linear `fileUpload` GraphQL mutation → GCS → public CDN URL.
-     Works in Linear and in GitHub (no auth needed → private repos OK).
-  2. Fallback: push to orphan `qailify-screenshots` branch → raw.githubusercontent URL.
-     Works in GitHub (authed viewer); doesn't work in external services on private repos.
+     Works in Linear and in GitHub.
+  2. GitHub PR destination: push to orphan `qailify-screenshots` branch and
+     reference screenshots with GitHub relative image links. These render for
+     private-repo viewers who have repository access.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ import sys
 import tempfile
 import traceback
 
-
 SCREENSHOT_DIR = "/tmp/qailify-screenshots"
 ASSETS_BRANCH = "qailify-screenshots"
 
@@ -27,21 +27,38 @@ def _linear_upload_one(png_path: str, linear_api_key: str) -> str | None:
     """Upload one PNG via Linear's fileUpload mutation. Returns asset URL or None."""
     filename = os.path.basename(png_path)
     size = os.path.getsize(png_path)
-    q = json.dumps({"query": (
-        'mutation{'
-        f'fileUpload(contentType:"image/png",filename:"{filename}",size:{size})'
-        '{uploadFile{uploadUrl assetUrl headers{key value}}}'
-        '}'
-    )})
+    q = json.dumps(
+        {
+            "query": (
+                "mutation{"
+                f'fileUpload(contentType:"image/png",filename:"{filename}",size:{size})'
+                "{uploadFile{uploadUrl assetUrl headers{key value}}}"
+                "}"
+            )
+        }
+    )
     try:
         mr = subprocess.run(
-            ["curl", "-sf", "-X", "POST", "https://api.linear.app/graphql",
-             "-H", f"Authorization: {linear_api_key}",
-             "-H", "Content-Type: application/json",
-             "--data", q],
-            capture_output=True, text=True, timeout=30,
+            [
+                "curl",
+                "-sf",
+                "-X",
+                "POST",
+                "https://api.linear.app/graphql",
+                "-H",
+                f"Authorization: {linear_api_key}",
+                "-H",
+                "Content-Type: application/json",
+                "--data",
+                q,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
-        info = (json.loads(mr.stdout).get("data") or {}).get("fileUpload", {}).get("uploadFile") or {}
+        info = (json.loads(mr.stdout).get("data") or {}).get("fileUpload", {}).get(
+            "uploadFile"
+        ) or {}
         upload_url, asset_url = info.get("uploadUrl"), info.get("assetUrl")
         if not (upload_url and asset_url):
             return None
@@ -49,14 +66,15 @@ def _linear_upload_one(png_path: str, linear_api_key: str) -> str | None:
         # GCS pre-signed URL was signed with Content-Type: image/png. Always send it;
         # skip any content-type entry from `headers` to avoid duplicates.
         header_args = ["-H", "Content-Type: image/png"]
-        for h in (info.get("headers") or []):
+        for h in info.get("headers") or []:
             if h.get("key", "").lower() != "content-type":
                 header_args += ["-H", f"{h['key']}: {h['value']}"]
 
         ur = subprocess.run(
-            ["curl", "-s", "-X", "PUT", *header_args,
-             "--upload-file", png_path, upload_url],
-            capture_output=True, text=True, timeout=60,
+            ["curl", "-s", "-X", "PUT", *header_args, "--upload-file", png_path, upload_url],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         if ur.returncode == 0 and not ur.stdout.strip():
             return asset_url
@@ -67,31 +85,58 @@ def _linear_upload_one(png_path: str, linear_api_key: str) -> str | None:
     return None
 
 
-def _git_branch_upload(png_paths: list[str], git_token: str, repo: str,
-                       pr_number: str, run_id: str) -> dict[str, str]:
-    """Push remaining screenshots to the qailify-screenshots branch."""
+def _git_branch_upload(
+    png_paths: list[str], git_token: str, repo: str, pr_number: str, run_id: str
+) -> dict[str, str]:
+    """Push screenshots to the qailify-screenshots branch for PR comments."""
     urls: dict[str, str] = {}
     assets_dir = tempfile.mkdtemp(prefix="qailify-assets-")
     remote = f"https://x-access-token:{git_token}@github.com/{repo}.git"
     try:
         clone = subprocess.run(
-            ["git", "clone", "--depth=1", "--branch", ASSETS_BRANCH,
-             "--single-branch", remote, assets_dir],
-            capture_output=True, text=True, timeout=60,
+            [
+                "git",
+                "clone",
+                "--depth=1",
+                "--branch",
+                ASSETS_BRANCH,
+                "--single-branch",
+                remote,
+                assets_dir,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         if clone.returncode != 0:
             shutil.rmtree(assets_dir, ignore_errors=True)
             os.makedirs(assets_dir)
-            subprocess.run(["git", "init", "-b", ASSETS_BRANCH, assets_dir],
-                           check=True, capture_output=True)
-            subprocess.run(["git", "-C", assets_dir, "remote", "add", "origin", remote],
-                           check=True, capture_output=True)
+            subprocess.run(
+                ["git", "init", "-b", ASSETS_BRANCH, assets_dir], check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "-C", assets_dir, "remote", "add", "origin", remote],
+                check=True,
+                capture_output=True,
+            )
 
-        subprocess.run(["git", "-C", assets_dir, "config", "user.name", "qailify-bot"],
-                       check=True, capture_output=True)
-        subprocess.run(["git", "-C", assets_dir, "config", "user.email",
-                        "qailify-bot@users.noreply.github.com"],
-                       check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", assets_dir, "config", "user.name", "qailify-bot"],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                assets_dir,
+                "config",
+                "user.email",
+                "qailify-bot@users.noreply.github.com",
+            ],
+            check=True,
+            capture_output=True,
+        )
 
         rel = f"pr-{pr_number}/run-{run_id}"
         target = os.path.join(assets_dir, rel)
@@ -101,18 +146,27 @@ def _git_branch_upload(png_paths: list[str], git_token: str, repo: str,
 
         subprocess.run(["git", "-C", assets_dir, "add", "."], check=True, capture_output=True)
         subprocess.run(
-            ["git", "-C", assets_dir, "commit", "-m",
-             f"qailify: screenshots for PR #{pr_number} run {run_id}"],
-            capture_output=True, text=True,
+            [
+                "git",
+                "-C",
+                assets_dir,
+                "commit",
+                "-m",
+                f"qailify: screenshots for PR #{pr_number} run {run_id}",
+            ],
+            capture_output=True,
+            text=True,
         )
         push = subprocess.run(
             ["git", "-C", assets_dir, "push", "-u", "origin", ASSETS_BRANCH],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         if push.returncode == 0:
             for p in png_paths:
                 fn = os.path.basename(p)
-                urls[fn] = f"https://raw.githubusercontent.com/{repo}/{ASSETS_BRANCH}/{rel}/{fn}"
+                urls[fn] = f"../blob/{ASSETS_BRANCH}/{rel}/{fn}?raw=true"
         else:
             print(f"git push failed: {push.stderr[:400]}", file=sys.stderr)
     except Exception as e:
@@ -122,22 +176,25 @@ def _git_branch_upload(png_paths: list[str], git_token: str, repo: str,
     return urls
 
 
-def upload_all(repo: str, pr_number: str, run_id: str,
-               linear_api_key: str, git_token: str) -> dict[str, str]:
-    """Upload every PNG in SCREENSHOT_DIR. Returns {filename: url}."""
-    urls: dict[str, str] = {}
+def upload_all(
+    repo: str, pr_number: str, run_id: str, linear_api_key: str, git_token: str
+) -> dict[str, dict[str, str]]:
+    """Upload every PNG in SCREENSHOT_DIR.
+
+    Returns {"linear": {filename: cdn_url}, "github": {filename: relative_url}}.
+    """
+    urls: dict[str, dict[str, str]] = {"linear": {}, "github": {}}
     paths = sorted(glob.glob(f"{SCREENSHOT_DIR}/step-*.png"))
     if not paths:
         return urls
 
     if linear_api_key:
         for p in paths:
-            if (u := _linear_upload_one(p, linear_api_key)):
-                urls[os.path.basename(p)] = u
+            if u := _linear_upload_one(p, linear_api_key):
+                urls["linear"][os.path.basename(p)] = u
 
-    remaining = [p for p in paths if os.path.basename(p) not in urls]
-    if remaining and git_token:
-        urls.update(_git_branch_upload(remaining, git_token, repo, pr_number, run_id))
+    if git_token:
+        urls["github"] = _git_branch_upload(paths, git_token, repo, pr_number, run_id)
     return urls
 
 

@@ -1,0 +1,33 @@
+# yamllint config. Tuned for GitHub Actions composite actions, where multi-line
+# `run:` blocks and long single-line `if:` expressions are the norm.
+
+extends: default
+
+rules:
+  line-length:
+    max: 200
+    level: warning
+  comments:
+    require-starting-space: true
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  document-start: disable
+  truthy:
+    # GitHub Actions uses `on:` as a top-level key — yamllint reads it as bool.
+    allowed-values: ['true', 'false', 'on', 'off']
+  indentation:
+    spaces: 2
+    indent-sequences: consistent
+  colons:
+    # Allow aligned `key:    value` style common in GitHub Actions env blocks.
+    max-spaces-after: -1
+  braces:
+    # GitHub `${{ … }}` expressions are indistinguishable from set literals.
+    max-spaces-inside: 1
+  empty-lines:
+    max: 2
+
+ignore: |
+  sample-app/
+  demo/
+  node_modules/

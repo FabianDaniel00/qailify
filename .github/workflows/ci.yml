@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ruff-check:
+    name: Python lint (ruff check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: "check"
+
+  ruff-format:
+    name: Python format (ruff format --check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: "format --check"
+
+  yamllint:
+    name: YAML (yamllint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install yamllint
+      - run: yamllint -c .yamllint.yml .
+
+  actionlint:
+    name: Workflows (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run actionlint
+        # `-shellcheck=` disables the optional shellcheck pass — the composite
+        # action's heredocs trip it on harmless quoting.
+        uses: raven-actions/actionlint@v2
+        with:
+          flags: "-shellcheck="
+
+  markdownlint:
+    name: Markdown (markdownlint-cli2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DavidAnson/markdownlint-cli2-action@v19
+        with:
+          config: ".markdownlint.jsonc"
+          globs: |
+            **/*.md
+            !sample-app/**
+            !demo/**
+            !node_modules/**
+
+  tests:
+    name: Tests (pytest, ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Cover the supported Python range — 3.10 is the floor (target-version
+        # in pyproject.toml) and 3.13 is the latest GitHub-hosted runner default.
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dev deps
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run pytest with coverage
+        run: pytest --cov=scripts --cov-report=term-missing --cov-fail-under=90

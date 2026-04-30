@@ -13,16 +13,15 @@ import os
 import sys
 
 from common import (
+    PLAN_MARKER,
     find_comment_by_marker,
     footer_block,
     post_comment,
-    sweep_marker_comments,
+    sweep_stale_response_comments,
     write_github_output,
 )
 
-
 NO_PLAN_MARKER = "<!-- qailify:no-plan:v1 -->"
-PLAN_MARKER = "<!-- qailify:plan:v1 -->"
 
 
 def main() -> None:
@@ -32,15 +31,12 @@ def main() -> None:
 
     plan_id = find_comment_by_marker(pr_number, PLAN_MARKER, startswith=True)
     if plan_id:
-        print(f"Plan comment {plan_id} exists — proceeding with {command}",
-              file=sys.stderr)
+        print(f"Plan comment {plan_id} exists — proceeding with {command}", file=sys.stderr)
         write_github_output(skip="false")
         return
 
     print(f"No plan comment found — short-circuiting {command}", file=sys.stderr)
-    n = sweep_marker_comments(pr_number, NO_PLAN_MARKER)
-    if n:
-        print(f"Removed {n} prior no-plan comment(s)", file=sys.stderr)
+    sweep_stale_response_comments(pr_number)
 
     body = (
         f"{NO_PLAN_MARKER}\n"
