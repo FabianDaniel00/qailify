@@ -180,7 +180,7 @@ def test_footer_block_with_runtime_and_total(common_module, env, tmp_path):
     assert "Generated in 1m 5s" in out
     assert "API cost: $0.1200" in out
     assert "Total API cost on this PR: $0.4200" in out
-    assert "API cost: $0.1200_\n_Total API cost on this PR: $0.4200" in out
+    assert "API cost: $0.1200_\n\n_Total API cost on this PR: $0.4200" in out
 
 
 def test_footer_block_omits_total_matching_runtime_api_cost(common_module, env, tmp_path):
