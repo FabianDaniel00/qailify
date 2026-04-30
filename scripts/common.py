@@ -221,7 +221,7 @@ def footer_block(
         lines.append("_" + " · ".join(parts) + "_")
     if total_part:
         lines.append(f"_{total_part}_")
-    return "\n\n---\n" + "\n".join(lines)
+    return "\n\n---\n" + "\n\n".join(lines)
 
 
 # Plan-comment-specific footer with markers so `@qailify edit_plan` can append
